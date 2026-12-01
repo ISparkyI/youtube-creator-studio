@@ -7,18 +7,22 @@ import Channels from "./pages/Channels";
 import ChannelDetailPage from "./pages/ChannelDetail";
 import CalendarPage from "./pages/Calendar";
 import SettingsPage from "./pages/Settings";
-import ComingSoon from "./pages/ComingSoon";
 import Projects from "./pages/Projects";
+import Pipeline from "./pages/Pipeline";
+import Assistant from "./pages/Assistant";
+import Analytics from "./pages/Analytics";
+import { LimitsMini } from "./components/Limits";
 
-export type Page = "dashboard" | "channels" | "calendar" | "projects" | "pipeline" | "assistant" | "settings";
+export type Page = "dashboard" | "channels" | "calendar" | "projects" | "pipeline" | "analytics" | "assistant" | "settings";
 
 const NAV: { id: Page; label: string; icon: string; soon?: string }[] = [
   { id: "dashboard", label: "Огляд", icon: "home" },
   { id: "channels", label: "Канали", icon: "channels" },
   { id: "calendar", label: "Календар", icon: "calendar" },
   { id: "projects", label: "Проєкти Unity", icon: "projects" },
-  { id: "pipeline", label: "Виробництво", icon: "pipeline", soon: "етап 3" },
-  { id: "assistant", label: "Асистент", icon: "assistant", soon: "етап 3" },
+  { id: "pipeline", label: "Виробництво", icon: "pipeline" },
+  { id: "analytics", label: "Аналітика", icon: "chart" },
+  { id: "assistant", label: "Асистент", icon: "assistant" },
   { id: "settings", label: "Налаштування", icon: "settings" },
 ];
 
@@ -62,6 +66,7 @@ export default function App() {
             {n.soon && <span className="soon">{n.soon}</span>}
           </button>
         ))}
+        <LimitsMini />
         <div className="sidebar-foot">v{info?.version}</div>
       </aside>
 
@@ -97,10 +102,14 @@ export default function App() {
             <CalendarPage />
           ) : page === "projects" ? (
             <Projects />
-          ) : page === "settings" ? (
-            <SettingsPage settings={settings} onChange={setSettings} update={update} info={info} />
+          ) : page === "pipeline" ? (
+            <Pipeline />
+          ) : page === "analytics" ? (
+            <Analytics />
+          ) : page === "assistant" ? (
+            <Assistant />
           ) : (
-            <ComingSoon page={page} />
+            <SettingsPage settings={settings} onChange={setSettings} update={update} info={info} />
           )}
         </div>
       </main>

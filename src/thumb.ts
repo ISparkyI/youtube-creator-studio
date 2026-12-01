@@ -1,6 +1,7 @@
 // Draws a YouTube thumbnail (1280x720) from frames captured by the Unity bridge:
 // "1 BALL" (start of the simulation) vs "1,493 BALLS" (the moment it finished).
-import type { Crop } from "../shared/types";
+import type { Chapter, Crop, Recording } from "../shared/types";
+import { fmtInt, humanize, statNumber } from "../shared/meta";
 
 export const THUMB_W = 1280;
 export const THUMB_H = 720;
@@ -96,4 +97,51 @@ export function drawThumb(canvas: HTMLCanvasElement, left: Frame | null, right: 
     if (right) drawFrame(ctx, right, [0, 0, THUMB_W, THUMB_H], THUMB_W / 2, 420 + o.offsetY, 330 * o.zoom);
     label(ctx, o.rightLabel, THUMB_W / 2, 24, THUMB_W - 80, 104, o.rightColor);
   }
+}
+
+// ------------------------------------------------------------------ defaults shared by the editor and auto-render
+
+export interface FrameRef { key: string; path: string; label: string; chapter: Chapter; kind: "start" | "end" }
+
+/** "1,493 BALLS" from a simulation's final counter. */
+export function countLabel(c: Chapter): string {
+  const n = statNumber(c.stat);
+  const unit = /fruit/i.test(c.stat) && !/ball/i.test(c.stat) ? "FRUIT" : "BALLS";
+  return n ? `${fmtInt(n)} ${unit}` : humanize(c.id).toUpperCase();
+}
+
+export function framesOf(rec: Recording): FrameRef[] {
+  const out: FrameRef[] = [];
+  rec.chapters.forEach((c, i) => {
+    const name = c.title && c.title.length < 40 ? c.title : humanize(c.id);
+    if (c.startFrame) out.push({ key: c.startFrame, path: c.startFrame, label: `${i + 1}. ${name} · початок`, chapter: c, kind: "start" });
+    if (c.endFrame) out.push({ key: c.endFrame, path: c.endFrame, label: `${i + 1}. ${name} · фініш`, chapter: c, kind: "end" });
+  });
+  return out;
+}
+
+/** Simulations: first item, start vs end ("1 BALL" / "N BALLS"); films: the winner moment with the project's text. */
+export function defaultThumb(rec: Recording): { left: FrameRef | null; right: FrameRef | null; options: ThumbOptions } {
+  const frames = framesOf(rec);
+  const hints = rec.hints;
+  const c0 = rec.chapters[0];
+  let left: FrameRef | null, right: FrameRef | null, layout: ThumbOptions["layout"];
+  if (hints?.layout === "single" || !frames.some((f) => f.kind === "end" && f.chapter === c0)) {
+    right = [...frames].reverse().find((f) => f.kind === "end") || frames[frames.length - 1] || null;
+    left = frames.find((f) => f.kind === "start") || frames[0] || null;
+    layout = hints?.layout || "single";
+  } else {
+    left = frames.find((f) => f.chapter === c0 && f.kind === "start") || frames[0] || null;
+    right = frames.find((f) => f.chapter === c0 && f.kind === "end") || null;
+    layout = "split";
+  }
+  return {
+    left, right,
+    options: {
+      layout,
+      leftLabel: hints ? hints.left || "" : "1 BALL",
+      rightLabel: hints ? hints.right || "" : right ? countLabel(right.chapter) : "",
+      leftColor: "#FFFFFF", rightColor: "#FFD61F", zoom: 1, offsetY: 0,
+    },
+  };
 }

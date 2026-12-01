@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import Icon from "../components/Icon";
+import { ClaudeSettings, GoogleSettings } from "../components/SettingsExtra";
 import type { Settings, UpdateState, AppInfo } from "../../shared/types";
 
 export default function SettingsPage({ settings, onChange, update, info }:
@@ -54,6 +55,9 @@ export default function SettingsPage({ settings, onChange, update, info }:
         </div>
         {msg && <div className={msg.ok ? "ok-box" : "error-box"}>{msg.text}</div>}
       </div>
+
+      <GoogleSettings />
+      <ClaudeSettings />
 
       <div className="card col">
         <h3>Поведінка</h3>

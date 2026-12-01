@@ -8,6 +8,11 @@ import * as yt from "./youtube";
 import * as cal from "./calendar";
 import * as unity from "./unity";
 import * as rec from "./recorder";
+import * as claude from "./claude";
+import * as assistant from "./assistant";
+import * as google from "./google";
+import * as uploads from "./uploads";
+import * as pipeline from "./pipeline";
 import type { Settings, UpdateState, Theme, RecordSettings, VideoMeta } from "../shared/types";
 
 let win: BrowserWindow | null = null;
@@ -99,6 +104,23 @@ function createTray(): void {
     ]));
     tray.on("click", () => { win?.show(); win?.focus(); });
   } catch { tray = null; }
+}
+
+/** Renders the default thumbnail of a recording in a hidden window (same drawing code as the editor). */
+const thumbWaiters = new Map<string, (r: { ok: boolean; error?: string }) => void>();
+function renderThumbHidden(recordingId: string): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    const w = new BrowserWindow({
+      show: false, width: 1400, height: 900,
+      webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
+    });
+    const done = (r: { ok: boolean; error?: string }) => { clearTimeout(timer); thumbWaiters.delete(recordingId); if (!w.isDestroyed()) w.destroy(); resolve(r); };
+    const timer = setTimeout(() => done({ ok: false, error: "минуло 60 секунд" }), 60e3);
+    thumbWaiters.set(recordingId, done);
+    const hash = `autothumb=${encodeURIComponent(recordingId)}`;
+    if (isDev) void w.loadURL(`${process.env.VITE_DEV_SERVER_URL!}#${hash}`);
+    else void w.loadFile(path.join(__dirname, "../dist/index.html"), { hash });
+  });
 }
 
 function send(channel: string, payload: unknown): void {
@@ -263,6 +285,80 @@ function registerIpc(): void {
     } catch { return null; }
   });
 
+  // ---- Google: sign-in, analytics, uploads
+  const analyticsCache = new Map<string, { at: number; data: any }>();
+  const wrap = async <T>(f: () => Promise<T>) => { try { return { ok: true, data: await f() }; } catch (e: any) { return { ok: false, error: String(e?.message || e) }; } };
+  ipcMain.handle("google:config", () => google.getConfig());
+  ipcMain.handle("google:config:set", (_e, id: string, secret: string | null) => google.setConfig(id, secret));
+  ipcMain.handle("google:signin", async () => {
+    try {
+      const account = await google.signIn();
+      // the channel shows up in Channels as "own"
+      if (!yt.listChannels().some((c) => c.id === account.channelId)) {
+        try { await yt.addChannel(account.channelId); } catch { /* no API key yet */ }
+      }
+      if (yt.listChannels().some((c) => c.id === account.channelId)) yt.setOwn(account.channelId, true);
+      send("data-changed", "channels");
+      win?.show(); win?.focus();
+      return { ok: true, account };
+    } catch (e: any) { return { ok: false, error: String(e?.message || e) }; }
+  });
+  ipcMain.handle("google:accounts", () => google.listAccounts());
+  ipcMain.handle("google:remove", (_e, id: string) => google.removeAccount(id));
+  ipcMain.handle("analytics:overview", (_e, channelId: string, days: number, force?: boolean) => wrap(async () => {
+    const k = `${channelId}:${days}`;
+    const c = analyticsCache.get(k);
+    if (c && !force && Date.now() - c.at < 30 * 60e3) return c.data;
+    const data = await google.overview(channelId, days);
+    analyticsCache.set(k, { at: Date.now(), data });
+    return data;
+  }));
+  ipcMain.handle("analytics:video", (_e, channelId: string, videoId: string, publishedAt: number) => wrap(() => google.videoReport(channelId, videoId, publishedAt)));
+  ipcMain.handle("uploads:start", (_e, p: any) => {
+    try {
+      const r = rec.getRecording(p.recordingId);
+      if (!r || r.state !== "done" || !fs.existsSync(r.video)) return { ok: false, error: "Відеофайл не знайдено" };
+      const job = uploads.enqueue({ ...p, file: r.video, fileBytes: fs.statSync(r.video).size, thumbnail: p.useThumbnail && r.thumbnail && fs.existsSync(r.thumbnail) ? r.thumbnail : "" });
+      return { ok: true, job };
+    } catch (e: any) { return { ok: false, error: String(e?.message || e) }; }
+  });
+  ipcMain.handle("uploads:cancel", (_e, id: string) => uploads.cancel(id));
+  ipcMain.handle("uploads:list", () => uploads.list());
+
+  // ---- production pipeline
+  ipcMain.handle("pipeline:config", () => pipeline.getConfig());
+  ipcMain.handle("pipeline:start", (_e, c: any) => pipeline.start(c));
+  ipcMain.handle("pipeline:cancel", () => pipeline.cancel());
+  ipcMain.handle("pipeline:state", () => pipeline.state());
+  ipcMain.handle("pipeline:history", () => pipeline.history());
+  ipcMain.handle("pipeline:instructions", (_e, id: string) => pipeline.getInstructions(id));
+  ipcMain.handle("pipeline:instructions:set", (_e, id: string, t: string) => pipeline.setInstructions(id, t));
+  ipcMain.on("autothumb:done", (_e, id: string, ok: boolean, error: string) => {
+    const w = thumbWaiters.get(id);
+    if (w) { thumbWaiters.delete(id); w({ ok, error }); }
+  });
+
+  // ---- Claude
+  ipcMain.handle("claude:info", (_e, force?: boolean) => claude.detect(!!force));
+  ipcMain.handle("claude:choose", async () => {
+    const r = await dialog.showOpenDialog(win!, { title: "Де лежить claude (claude.exe / claude.cmd)", properties: ["openFile"] });
+    return !r.canceled && r.filePaths[0] ? claude.setPath(r.filePaths[0]) : claude.detect();
+  });
+  ipcMain.handle("claude:limits", () => claude.getLimits());
+  ipcMain.handle("claude:limits:refresh", () => assistant.refreshLimits());
+  ipcMain.handle("claude:statusline", () => claude.statusLineInstalled());
+  ipcMain.handle("claude:statusline:set", (_e, on: boolean) => (on ? claude.installStatusLine() : claude.uninstallStatusLine()));
+  ipcMain.handle("chats:list", () => assistant.listChats());
+  ipcMain.handle("chats:create", (_e, channelId: string | null, projectId: string | null) => assistant.createChat(channelId, projectId));
+  ipcMain.handle("chats:update", (_e, id: string, patch: any) => assistant.updateChat(id, patch));
+  ipcMain.handle("chats:delete", (_e, id: string) => assistant.deleteChat(id));
+  ipcMain.handle("chats:messages", (_e, id: string) => assistant.messages(id));
+  ipcMain.handle("chats:send", (_e, id: string, text: string, mode: "chat" | "project") => assistant.send(id, text, mode));
+  ipcMain.handle("chats:cancel", (_e, id: string) => assistant.cancel(id));
+  ipcMain.handle("memory:get", (_e, key: string) => claude.readMemory(key));
+  ipcMain.handle("memory:set", (_e, key: string, text: string) => claude.writeMemory(key, text));
+  ipcMain.handle("memory:open", (_e, key: string) => { claude.readMemory(key); void shell.openPath(claude.memoryDir(key)); });
+
   ipcMain.handle("update:check", () => { if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => undefined); });
   ipcMain.handle("update:install", () => { quitting = true; autoUpdater.quitAndInstall(); });
   ipcMain.handle("update:state", () => updateState);
@@ -344,6 +440,59 @@ async function e2e(dir: string, projectPath: string): Promise<void> {
   app.quit();
 }
 
+/** Stage 3–5 end-to-end check with fake Claude, fake Google and a fake Unity bridge already running. */
+async function e2eFull(dir: string, projectPath: string): Promise<void> {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const shot = async (name: string) => fs.writeFileSync(path.join(dir, name + ".png"), (await win!.webContents.capturePage()).toPNG());
+  const js = (code: string) => win!.webContents.executeJavaScript(code);
+  const go = async (page: string, ms = 2500) => { send("navigate", page); await wait(ms); };
+  const out: Record<string, unknown> = {};
+  await wait(2500);
+  const p = unity.addProject(projectPath);
+  google.setConfig("test-client.apps.googleusercontent.com", "test-secret");
+  out.signIn = await google.signIn().then((a) => a.title).catch((e) => "ERR " + e.message);
+  writeSettings({ theme: "dark" });
+  win?.reload();
+  await wait(3000);
+  await go("settings");
+  await shot("full-settings");
+  await go("assistant");
+  await js(`(() => { const t = document.querySelector('[data-test=chat-input]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'Проаналізуй мої останні відео'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await wait(300);
+  await js(`document.querySelector('[data-test=chat-send]').click()`);
+  await wait(6000);
+  await shot("full-assistant");
+  await go("analytics", 4000);
+  await shot("full-analytics");
+  await js(`document.querySelector('tr.clickable')?.click()`);
+  await wait(2500);
+  await shot("full-retention");
+  await js(`document.querySelector('.modal-back')?.click()`);
+  await go("dashboard");
+  await shot("full-dashboard");
+  const acc = google.listAccounts()[0];
+  out.pipelineStart = pipeline.start({
+    projectId: p.id, channelId: null, claude: true, prompt: "Зроби 1 нову симуляцію", onlyNew: true, record: true, newSeed: true,
+    thumbnail: true, meta: true, metaWithClaude: true, upload: true, uploadChannelId: acc?.channelId || "", privacy: "private",
+    schedule: "now", madeForKids: false, categoryId: "24",
+  });
+  await go("pipeline");
+  await wait(9000);
+  await shot("full-pipeline-running");
+  for (let i = 0; i < 180 && pipeline.state()?.state === "running"; i++) await wait(1000);
+  await wait(1500);
+  await shot("full-pipeline-done");
+  out.pipeline = pipeline.state();
+  out.uploads = uploads.list();
+  out.recordings = rec.listRecordings();
+  out.limits = claude.getLimits();
+  out.chats = assistant.listChats().map((c) => ({ ...c, messages: assistant.messages(c.id) }));
+  fs.writeFileSync(path.join(dir, "full.json"), JSON.stringify(out, null, 2));
+  quitting = true;
+  flush();
+  app.quit();
+}
+
 // ------------------------------------------------------------------ lifecycle
 
 if (!app.requestSingleInstanceLock()) {
@@ -355,6 +504,19 @@ if (!app.requestSingleInstanceLock()) {
     await openDb();
     nativeTheme.themeSource = readSettings().theme;
     registerIpc();
+    assistant.init((e) => send("chat-event", e));
+    pipeline.init((r) => send("pipeline", r), renderThumbHidden);
+    uploads.init((u) => send("upload", u), (u) => {
+      send("data-changed", "calendar");
+      if (!Notification.isSupported()) return;
+      new Notification({
+        title: u.state === "done" ? "Відео на YouTube" : u.state === "cancelled" ? "Завантаження скасовано" : "Завантаження не вдалось",
+        body: u.state === "done" ? `${u.params.title}${u.params.publishAt ? " · заплановано" : ""}${u.warning ? " · " + u.warning : ""}` : u.error,
+        icon: iconPath(),
+      }).show();
+    });
+    claude.onLimitsChange((l) => send("limits", l));
+    claude.watchStatusLine();
     rec.init((j) => send("job", j), (r) => {
       send("data-changed", "recordings");
       if (!Notification.isSupported()) return;
@@ -369,7 +531,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     setupUpdater();
-    if (process.env.CS_E2E) void e2e(process.env.CS_E2E, process.env.CS_E2E_PROJECT || "");
+    if (process.env.CS_E2E_FULL) void e2eFull(process.env.CS_E2E_FULL, process.env.CS_E2E_PROJECT || "");
+    else if (process.env.CS_E2E) void e2e(process.env.CS_E2E, process.env.CS_E2E_PROJECT || "");
     else if (process.env.CS_SHOTS) void captureShots(process.env.CS_SHOTS);
     else { setTimeout(tick, 5000); setInterval(tick, 60e3); }
   });

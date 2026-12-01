@@ -216,6 +216,197 @@ export interface JobProgress {
   speed: number;        // video seconds per real second
 }
 
+// ------------------------------------------------------------------ Claude
+
+export interface ClaudeInfo { found: boolean; path: string; version: string; error: string }
+
+export interface LimitWindow { pct: number; resetsAt: number }
+
+export interface ClaudeLimits {
+  fiveHour: LimitWindow | null;
+  sevenDay: LimitWindow | null;
+  updatedAt: number;
+  /** "claude" (from a run) or "statusline" (captured from interactive Claude Code) */
+  source: string;
+}
+
+export type ClaudeRunEvent =
+  | { kind: "init"; sessionId: string; model: string }
+  | { kind: "text"; text: string }
+  | { kind: "tool"; name: string; label: string }
+  | { kind: "tool-error"; text: string }
+  | { kind: "done"; ok: boolean; error: string; sessionId: string; costUsd: number };
+
+export interface Chat {
+  id: string;
+  channelId: string | null;
+  projectId: string | null;
+  title: string;
+  updatedAt: number;
+  busy: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  chatId: string;
+  role: "user" | "assistant";
+  text: string;
+  tools: string[];
+  error: string;
+  ts: number;
+}
+
+export type ChatMode = "chat" | "project";
+
+export interface ChatEvent { chatId: string; event: ClaudeRunEvent }
+
+// ------------------------------------------------------------------ Google: analytics & uploads
+
+export interface GoogleConfig { clientId: string; hasSecret: boolean }
+
+export interface GoogleAccount {
+  channelId: string;
+  title: string;
+  thumbnail: string;
+  scopes: string[];
+  addedAt: number;
+  error: string;
+}
+
+export interface Report { columns: string[]; rows: Record<string, any>[] }
+
+export interface TopVideo {
+  video: string;
+  views: number;
+  estimatedMinutesWatched: number;
+  averageViewDuration: number;
+  averageViewPercentage: number;
+  likes: number;
+  subscribersGained: number;
+  title?: string;
+  thumbnail?: string;
+  publishedAt?: number;
+  durationSec?: number;
+}
+
+export interface AnalyticsOverview {
+  channelId: string;
+  days: number;
+  start: string;
+  end: string;
+  fetchedAt: number;
+  totals: Record<string, number> | null;
+  previous: Record<string, number> | null;
+  daily: Record<string, any>[];
+  revenue: Record<string, number> | null;
+  revenueDaily: Record<string, any>[];
+  revenueError: string;
+  top: TopVideo[];
+  traffic: Record<string, any>[];
+  countries: Record<string, any>[];
+  devices: Record<string, any>[];
+  contentType: Record<string, any>[];
+  errors: string[];
+}
+
+export interface VideoAnalytics {
+  videoId: string;
+  retention: Record<string, number>[];
+  daily: Record<string, any>[];
+  totals: Record<string, number> | null;
+  error: string;
+}
+
+export type Privacy = "private" | "unlisted" | "public";
+
+export interface UploadParams {
+  recordingId: string;
+  channelId: string;
+  file: string;
+  fileBytes: number;
+  title: string;
+  description: string;
+  tags: string[];
+  categoryId: string;
+  privacy: Privacy;
+  /** scheduled publishing (ms); the video stays private until then */
+  publishAt: number | null;
+  madeForKids: boolean;
+  thumbnail: string;
+  slotId: string | null;
+}
+
+export type UploadState = "queued" | "uploading" | "thumbnail" | "done" | "error" | "cancelled";
+
+export interface UploadJob {
+  id: string;
+  recordingId: string;
+  channelId: string;
+  state: UploadState;
+  progress: number;
+  videoId: string;
+  error: string;
+  warning: string;
+  params: UploadParams;
+  createdAt: number;
+  finishedAt: number;
+  speed: number;
+  etaSec: number | null;
+}
+
+// ------------------------------------------------------------------ production pipeline
+
+export type PipelineStepId = "claude" | "compile" | "record" | "thumbnail" | "meta" | "upload";
+export type StepState = "pending" | "running" | "done" | "error" | "skipped";
+
+export interface PipelineConfig {
+  projectId: string;
+  /** whose memory and stats Claude uses */
+  channelId: string | null;
+  claude: boolean;
+  prompt: string;
+  /** compilation projects: record only the items Claude just added */
+  onlyNew: boolean;
+  record: boolean;
+  /** single-film projects: a fresh random seed each run */
+  newSeed: boolean;
+  thumbnail: boolean;
+  meta: boolean;
+  metaWithClaude: boolean;
+  upload: boolean;
+  uploadChannelId: string;
+  privacy: Privacy;
+  schedule: "slot" | "now";
+  madeForKids: boolean;
+  categoryId: string;
+}
+
+export interface PipelineStep {
+  id: PipelineStepId;
+  title: string;
+  state: StepState;
+  progress: number;
+  detail: string;
+  startedAt: number;
+  endedAt: number;
+  estSec: number;
+  log: string[];
+}
+
+export interface PipelineRun {
+  id: string;
+  config: PipelineConfig;
+  state: "running" | "done" | "error" | "cancelled";
+  steps: PipelineStep[];
+  startedAt: number;
+  endedAt: number;
+  recordingId: string;
+  videoId: string;
+  overall: number;
+  etaSec: number | null;
+  error: string;
+}
+
 export interface Api {
   getInfo(): Promise<AppInfo>;
   getSettings(): Promise<Settings>;
@@ -266,5 +457,47 @@ export interface Api {
   attachSlot(recordingId: string, slotId: string | null): Promise<void>;
   /** the description template saved for this project (null = not customised) */
   getMetaTemplate(projectId: string): Promise<string | null>;
+
+  googleConfig(): Promise<GoogleConfig>;
+  setGoogleConfig(clientId: string, clientSecret: string | null): Promise<GoogleConfig>;
+  googleSignIn(): Promise<{ ok: boolean; account?: GoogleAccount; error?: string }>;
+  googleAccounts(): Promise<GoogleAccount[]>;
+  googleRemove(channelId: string): Promise<void>;
+  analytics(channelId: string, days: number, force?: boolean): Promise<{ ok: boolean; data?: AnalyticsOverview; error?: string }>;
+  videoAnalytics(channelId: string, videoId: string, publishedAt: number): Promise<{ ok: boolean; data?: VideoAnalytics; error?: string }>;
+  startUpload(p: Omit<UploadParams, "file" | "fileBytes" | "thumbnail"> & { useThumbnail: boolean }): Promise<{ ok: boolean; job?: UploadJob; error?: string }>;
+  cancelUpload(id: string): Promise<void>;
+  listUploads(): Promise<UploadJob[]>;
+  onUpload(cb: (u: UploadJob) => void): () => void;
+
+  pipelineConfig(): Promise<PipelineConfig | null>;
+  startPipeline(c: PipelineConfig): Promise<{ ok: boolean; error?: string }>;
+  cancelPipeline(): Promise<void>;
+  pipelineState(): Promise<PipelineRun | null>;
+  pipelineHistory(): Promise<PipelineRun[]>;
+  onPipeline(cb: (r: PipelineRun) => void): () => void;
+  projectInstructions(projectId: string): Promise<string>;
+  autoThumbDone(recordingId: string, ok: boolean, error: string): void;
+  setProjectInstructions(projectId: string, text: string): Promise<void>;
+
+  claudeInfo(force?: boolean): Promise<ClaudeInfo>;
+  chooseClaude(): Promise<ClaudeInfo>;
+  getLimits(): Promise<ClaudeLimits>;
+  onLimits(cb: (l: ClaudeLimits) => void): () => void;
+  refreshLimits(): Promise<{ ok: boolean; error?: string }>;
+  statusLineState(): Promise<boolean>;
+  setStatusLine(on: boolean): Promise<{ ok: boolean; error?: string }>;
+
+  listChats(): Promise<Chat[]>;
+  createChat(channelId: string | null, projectId: string | null): Promise<Chat>;
+  updateChat(id: string, patch: { title?: string; channelId?: string | null; projectId?: string | null }): Promise<void>;
+  deleteChat(id: string): Promise<void>;
+  getMessages(chatId: string): Promise<ChatMessage[]>;
+  sendChat(chatId: string, text: string, mode: ChatMode): Promise<{ ok: boolean; error?: string }>;
+  cancelChat(chatId: string): Promise<void>;
+  onChatEvent(cb: (e: ChatEvent) => void): () => void;
+  getMemory(key: string): Promise<string>;
+  setMemory(key: string, text: string): Promise<void>;
+  openMemoryFolder(key: string): Promise<void>;
   setMetaTemplate(projectId: string, t: string): Promise<void>;
 }

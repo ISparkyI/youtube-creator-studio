@@ -53,6 +53,15 @@ export function init(onProgress: (j: JobProgress | null) => void, finished: (r: 
   run("UPDATE recordings SET state = 'error', error = 'Програму закрили під час запису' WHERE state = 'running'");
 }
 
+const progressListeners = new Set<(j: JobProgress | null) => void>();
+const finishListeners = new Set<(r: Recording) => void>();
+/** Extra observers (the production pipeline). Returns an unsubscribe function. */
+export function listen(onProgress: (j: JobProgress | null) => void, onFinish: (r: Recording) => void): () => void {
+  progressListeners.add(onProgress);
+  finishListeners.add(onFinish);
+  return () => { progressListeners.delete(onProgress); finishListeners.delete(onFinish); };
+}
+
 export function current(): JobProgress | null {
   return lastProgress;
 }
@@ -87,9 +96,11 @@ export function openInUnity(project: UnityProject): { ok: boolean; error?: strin
   catch (e: any) { return { ok: false, error: String(e?.message || e) }; }
 }
 
-export function start(project: UnityProject): { ok: boolean; error?: string } {
+export interface StartOverride { order?: string[]; options?: RecordSettings["options"] }
+
+export function start(project: UnityProject, override: StartOverride = {}): { ok: boolean; error?: string; recordingId?: string } {
   if (active) return { ok: false, error: "Уже йде запис. Дочекайся кінця або зупини його." };
-  const s = project.settings;
+  const s: RecordSettings = { ...project.settings, order: override.order ?? project.settings.order, options: override.options ?? project.settings.options };
   const order = s.order.filter((id) => project.items.some((i) => i.id === id));
   if (!project.bridge) return { ok: false, error: "Проєкт ще не підключений: відкрий його в Unity один раз, щоб міст створив список симуляцій." };
   if (!order.length) return { ok: false, error: "Вибери хоча б одну симуляцію." };
@@ -135,12 +146,12 @@ export function start(project: UnityProject): { ok: boolean; error?: string } {
   }
 
   active = {
-    recordingId: id, project, order, folder, framesDir, started: Date.now(), launched: !open, proc,
+    recordingId: id, project: { ...project, settings: s }, order, folder, framesDir, started: Date.now(), launched: !open, proc,
     procExited: 0, takenAt: 0, recordingAt: 0, last: null, timer: setInterval(poll, 500),
   };
   proc?.on("exit", () => { if (active && active.proc === proc) active.procExited = Date.now(); });
   poll();
-  return { ok: true };
+  return { ok: true, recordingId: id };
 }
 
 export function cancel(): void {
@@ -282,6 +293,7 @@ function singleProgress(a: Active, stage: JobProgress["stage"], message: string,
 function publish(p: JobProgress | null): void {
   lastProgress = p;
   emit(p);
+  for (const l of progressListeners) { try { l(p); } catch { /* listener */ } }
 }
 
 function finish(state: RecordingState, error: string, st: BridgeStatus | null): void {
@@ -317,7 +329,10 @@ function finish(state: RecordingState, error: string, st: BridgeStatus | null): 
   const last = progressFor({ ...a, last: st });
   publish({ ...last, stage: state === "done" ? "done" : state === "cancelled" ? "cancelled" : "error", message: error || "Готово", overall: state === "done" ? 1 : last.overall, etaSec: 0 });
   const rec = getRecording(a.recordingId);
-  if (rec) onFinished(rec);
+  if (rec) {
+    onFinished(rec);
+    for (const l of finishListeners) { try { l(rec); } catch { /* listener */ } }
+  }
 }
 
 // ------------------------------------------------------------------ recordings

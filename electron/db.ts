@@ -55,6 +55,23 @@ function migrate(): void {
       video_bytes INTEGER, duration REAL, chapters TEXT, thumbnail TEXT, meta TEXT, slot_id TEXT, settings TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_rec ON recordings(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS google_accounts (
+      channel_id TEXT PRIMARY KEY, title TEXT, thumbnail TEXT, token TEXT, scopes TEXT, added_at INTEGER, error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS uploads (
+      id TEXT PRIMARY KEY, recording_id TEXT, channel_id TEXT, state TEXT, progress REAL, video_id TEXT, error TEXT,
+      warning TEXT, params TEXT, created_at INTEGER, finished_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS pipeline_runs (
+      id TEXT PRIMARY KEY, data TEXT, started_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS chats (
+      id TEXT PRIMARY KEY, channel_id TEXT, project_id TEXT, title TEXT, session_id TEXT, created_at INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY, chat_id TEXT, role TEXT, text TEXT, tools TEXT, error TEXT, ts INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_msg ON chat_messages(chat_id, ts);
     CREATE TABLE IF NOT EXISTS item_durations (
       project_id TEXT, item TEXT, seconds REAL, samples INTEGER, PRIMARY KEY (project_id, item)
     );

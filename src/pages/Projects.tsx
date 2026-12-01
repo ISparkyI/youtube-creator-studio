@@ -3,9 +3,10 @@ import { api } from "../api";
 import Icon from "../components/Icon";
 import ThumbnailEditor from "../components/ThumbnailEditor";
 import MetaEditor from "../components/MetaEditor";
+import UploadModal from "../components/UploadModal";
 import { dateTime, duration, MONTHS_SHORT, timeOnly } from "../format";
 import { humanize } from "../../shared/meta";
-import type { JobProgress, Pattern, Recording, RecordSettings, Slot, UnityItem, UnityProject } from "../../shared/types";
+import type { JobProgress, Pattern, Recording, RecordSettings, Slot, UnityItem, UnityProject, UploadJob } from "../../shared/types";
 
 const RESOLUTIONS = [
   { label: "1080p", w: 1920, h: 1080, mbps: 40 },
@@ -407,6 +408,13 @@ function RecordingsList({ recordings }: { recordings: Recording[] }) {
   const [metaFor, setMetaFor] = useState<Recording | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
   const [patterns, setPatterns] = useState<Pattern[]>([]);
+  const [uploadFor, setUploadFor] = useState<Recording | null>(null);
+  const [ups, setUps] = useState<UploadJob[]>([]);
+
+  useEffect(() => {
+    api.listUploads().then(setUps);
+    return api.onUpload((u) => setUps((l) => [u, ...l.filter((x) => x.id !== u.id)]));
+  }, []);
 
   useEffect(() => {
     const now = Date.now();
@@ -422,17 +430,19 @@ function RecordingsList({ recordings }: { recordings: Recording[] }) {
       <h3>Записи</h3>
       <div className="rec-list">
         {recordings.map((r) => (
-          <RecordingRow key={r.id} r={r} slots={slots} patterns={patterns} onThumb={() => setThumbFor(r)} onMeta={() => setMetaFor(r)} />
+          <RecordingRow key={r.id} r={r} slots={slots} patterns={patterns} upload={ups.find((u) => u.recordingId === r.id && u.state !== "cancelled") || null}
+                        onThumb={() => setThumbFor(r)} onMeta={() => setMetaFor(r)} onUpload={() => setUploadFor(r)} />
         ))}
       </div>
       {thumbFor && <ThumbnailEditor rec={thumbFor} onClose={() => setThumbFor(null)} />}
       {metaFor && <MetaEditor rec={metaFor} onClose={() => setMetaFor(null)} />}
+      {uploadFor && <UploadModal rec={uploadFor} onClose={() => setUploadFor(null)} onMeta={() => setMetaFor(uploadFor)} />}
     </div>
   );
 }
 
-function RecordingRow({ r, slots, patterns, onThumb, onMeta }:
-  { r: Recording; slots: Slot[]; patterns: Pattern[]; onThumb: () => void; onMeta: () => void }) {
+function RecordingRow({ r, slots, patterns, upload, onThumb, onMeta, onUpload }:
+  { r: Recording; slots: Slot[]; patterns: Pattern[]; upload: UploadJob | null; onThumb: () => void; onMeta: () => void; onUpload: () => void }) {
   const [img, setImg] = useState<string | null>(null);
   const src = r.thumbnail || r.chapters.find((c) => c.endFrame)?.endFrame || "";
   useEffect(() => { if (src) api.readImage(src).then(setImg); else setImg(null); }, [src, r.thumbnail]);
@@ -460,12 +470,16 @@ function RecordingRow({ r, slots, patterns, onThumb, onMeta }:
           {dateTime(r.createdAt)} · {duration(Math.round(r.durationSec))} · {r.settings.width}×{r.settings.height} {r.settings.fps}fps · {bytes(r.videoBytes)}
         </div>
         {r.error && <div className="down" style={{ fontSize: 12.5 }}>{r.error}</div>}
+        {upload && <UploadLine u={upload} />}
         {r.state === "done" && (
           <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 4 }}>
             <button className="btn small primary" onClick={() => api.openPath(r.video)}><Icon name="play" size={13} fill /> Дивитись</button>
             <button className="btn small" onClick={() => api.showInFolder(r.video)}><Icon name="folder" size={14} /> Папка</button>
             <button className="btn small" onClick={onThumb} data-test="open-thumb"><Icon name="image" size={14} /> Превʼю</button>
             <button className="btn small" onClick={onMeta} data-test="open-meta"><Icon name="text" size={14} /> Назва й опис</button>
+            {!upload || upload.state === "error"
+              ? <button className="btn small" onClick={onUpload} data-test="open-upload"><Icon name="upload" size={14} /> На YouTube</button>
+              : null}
             <select className="input small-select" value={r.slotId || ""} onChange={(e) => api.attachSlot(r.id, e.target.value || null)}>
               <option value="">{linked || !r.slotId ? "Прикріпити до слота…" : "Слот (минув)"}</option>
               {slots.map((s) => <option key={s.id} value={s.id}>{slotLabel(s)}</option>)}
@@ -483,4 +497,29 @@ function RecordingRow({ r, slots, patterns, onThumb, onMeta }:
       </button>
     </div>
   );
+}
+
+function UploadLine({ u }: { u: UploadJob }) {
+  if (u.state === "uploading" || u.state === "queued" || u.state === "thumbnail") {
+    return (
+      <div className="row" style={{ gap: 10, fontSize: 12.5 }}>
+        <Icon name="upload" size={13} />
+        <span>{u.state === "queued" ? "У черзі на YouTube" : u.state === "thumbnail" ? "Ставлю превʼю…" : `Завантажую ${Math.round(u.progress * 100)}%`}</span>
+        <div className="progress mini" style={{ width: 140 }}><div style={{ width: `${u.progress * 100}%` }} /></div>
+        {u.speed > 0 && <span className="faint">{(u.speed / 1e6).toFixed(1)} МБ/с · ~{u.etaSec != null ? duration(u.etaSec) : "—"}</span>}
+        <button className="btn ghost small" onClick={() => api.cancelUpload(u.id)}>Скасувати</button>
+      </div>
+    );
+  }
+  if (u.state === "done") {
+    return (
+      <div className="row" style={{ gap: 8, fontSize: 12.5 }}>
+        <span className="up"><Icon name="check" size={13} /> На YouTube{u.params.publishAt ? ` · вийде ${new Date(u.params.publishAt).toLocaleString("uk-UA")}` : ""}</span>
+        <a href="#" onClick={(e) => { e.preventDefault(); api.openExternal(`https://studio.youtube.com/video/${u.videoId}/edit`); }}>Studio</a>
+        {u.warning && <span className="faint">· {u.warning}</span>}
+      </div>
+    );
+  }
+  if (u.state === "error") return <div className="down" style={{ fontSize: 12.5 }}>Завантаження: {u.error}</div>;
+  return null;
 }

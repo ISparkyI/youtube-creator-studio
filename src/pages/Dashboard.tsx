@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import Icon from "../components/Icon";
+import { LimitsCard } from "../components/Limits";
 import { compact, signed, countdown, dateTime, MONTHS_SHORT } from "../format";
 import type { Settings, Slot } from "../../shared/types";
 import type { Page } from "../App";
@@ -92,14 +93,7 @@ export default function Dashboard({ settings, onOpenChannel, onGo }: { settings:
               );
             })}
           </div>
-          <div className="card">
-            <h3>Claude</h3>
-            <div className="sub mb">Ліміти підписки (5 год / тиждень) і виробництво відео з’являться на етапі 3.</div>
-            <div className="col" style={{ gap: 12 }}>
-              <div><div className="row sub" style={{ justifyContent: "space-between" }}><span>5-годинний ліміт</span><span>—</span></div><div className="progress"><div style={{ width: "0%" }} /></div></div>
-              <div><div className="row sub" style={{ justifyContent: "space-between" }}><span>Тижневий ліміт</span><span>—</span></div><div className="progress"><div style={{ width: "0%" }} /></div></div>
-            </div>
-          </div>
+          <LimitsCard />
         </div>
       </div>
     </div>

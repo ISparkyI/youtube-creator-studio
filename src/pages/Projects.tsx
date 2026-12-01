@@ -199,17 +199,48 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
   const rest = p.items.filter((i) => !order.includes(i.id)).sort((a, b) => a.number - b.number);
   const total = order.reduce((s, id) => s + estimate(byId.get(id), p.settings), 0);
 
+  const [local, setLocal] = useState<string[] | null>(null); // optimistic order while saving
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<number | null>(null);      // insert position (0..order.length)
+  const shown = local ?? order;
+
   const save = async (o: string[]) => {
+    setLocal(o);
     const r = await api.saveProjectSettings(p.id, { ...p.settings, order: o });
     if (r) onSaved(r);
+    setLocal(null);
   };
   const move = (i: number, d: number) => {
-    const o = [...order];
+    const o = [...shown];
     const j = i + d;
     if (j < 0 || j >= o.length) return;
     [o[i], o[j]] = [o[j], o[i]];
     save(o);
   };
+  const toTop = (id: string) => save([id, ...shown.filter((x) => x !== id)]);
+  const dropAt = (pos: number) => {
+    if (!drag) return;
+    const o = shown.filter((x) => x !== drag);
+    const from = shown.indexOf(drag);
+    const at = from >= 0 && from < pos ? pos - 1 : pos; // removing the dragged row shifts the target
+    o.splice(Math.max(0, Math.min(o.length, at)), 0, drag);
+    setDrag(null); setOver(null);
+    save(o);
+  };
+  const rowDrag = (id: string) => ({
+    draggable: !disabled,
+    onDragStart: (e: React.DragEvent) => { setDrag(id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); },
+    onDragEnd: () => { setDrag(null); setOver(null); },
+  });
+  const rowDrop = (i: number) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!drag) return;
+      e.preventDefault();
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      setOver(e.clientY < r.top + r.height / 2 ? i : i + 1);
+    },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); if (over != null) dropAt(over); },
+  });
 
   if (!p.bridge) {
     return <div className="card"><h3>Що записувати</h3><div className="muted">Зʼявиться, коли міст Unity підключиться.</div></div>;
@@ -220,34 +251,40 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
     <div className="card">
       <div className="row mb">
         <h3 style={{ margin: 0 }}>Симуляції у відео</h3>
-        <span className="chip">{order.length} · ~{duration(Math.round(total))}</span>
+        <span className="chip">{shown.length} · ~{duration(Math.round(total))}</span>
         <div style={{ flex: 1 }} />
         <button className="btn small ghost" disabled={disabled} onClick={() => save(p.items.map((i) => i.id).sort((a, b) => byId.get(a)!.number - byId.get(b)!.number))}>Усі</button>
         <button className="btn small ghost" disabled={disabled} onClick={() => save(p.defaultOrder)}>Стандартний порядок</button>
       </div>
       <div className={"item-list" + (disabled ? " disabled" : "")}>
-        {order.map((id, i) => {
-          const it = byId.get(id)!;
+        {shown.map((id, i) => {
+          const it = byId.get(id);
+          if (!it) return null;
           return (
-            <div key={id} className="item-row">
-              <input type="checkbox" checked onChange={() => save(order.filter((x) => x !== id))} disabled={disabled} />
+            <div key={id} className={"item-row" + (drag === id ? " dragging" : "") + (over === i ? " drop-before" : "") + (over === i + 1 && i === shown.length - 1 ? " drop-after" : "")}
+                 {...rowDrag(id)} {...rowDrop(i)}>
+              <span className="grip" title="Перетягни, щоб змінити порядок"><Icon name="grip" size={14} /></span>
+              <input type="checkbox" checked onChange={() => save(shown.filter((x) => x !== id))} disabled={disabled} />
               <span className="item-n">{i + 1}</span>
               <div className="item-title">
                 <b>{humanize(it.id)}</b>{i === 0 && <span className="chip accent tiny">превʼю</span>}
                 <div className="faint ellipsis">{it.title}</div>
               </div>
               <span className="faint" title={it.avgDuration ? "середня тривалість у минулих записах" : "оцінка"}>{it.avgDuration ? "" : "~"}{duration(Math.round(estimate(it, p.settings)))}</span>
+              <button className="btn ghost icon-btn mini" title="На самий верх (у превʼю)" disabled={disabled || i === 0} onClick={() => toTop(id)}><Icon name="top" size={15} /></button>
               <button className="btn ghost icon-btn mini" disabled={disabled || i === 0} onClick={() => move(i, -1)}><Icon name="up" size={15} /></button>
-              <button className="btn ghost icon-btn mini" disabled={disabled || i === order.length - 1} onClick={() => move(i, 1)}><Icon name="down" size={15} /></button>
+              <button className="btn ghost icon-btn mini" disabled={disabled || i === shown.length - 1} onClick={() => move(i, 1)}><Icon name="down" size={15} /></button>
             </div>
           );
         })}
-        {rest.map((it) => (
-          <div key={it.id} className="item-row off">
-            <input type="checkbox" checked={false} onChange={() => save([...order, it.id])} disabled={disabled} />
+        {rest.filter((it) => !shown.includes(it.id)).map((it) => (
+          <div key={it.id} className={"item-row off" + (drag === it.id ? " dragging" : "")} {...rowDrag(it.id)}>
+            <span className="grip" title="Перетягни вгору, щоб додати у відео"><Icon name="grip" size={14} /></span>
+            <input type="checkbox" checked={false} onChange={() => save([...shown, it.id])} disabled={disabled} />
             <span className="item-n">·</span>
             <div className="item-title"><b>{humanize(it.id)}</b><div className="faint ellipsis">{it.title}</div></div>
             <span className="faint">~{duration(Math.round(estimate(it, p.settings)))}</span>
+            <button className="btn ghost icon-btn mini" title="Додати на самий верх" disabled={disabled} onClick={() => toTop(it.id)}><Icon name="top" size={15} /></button>
             <span style={{ width: 64 }} />
           </div>
         ))}

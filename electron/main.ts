@@ -482,6 +482,22 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
     await shot("full-reload-busy");
     await wait(6000);
     await shot("full-reload-done");
+    // drag the 5th row above the 2nd
+    await js(`(() => {
+      const rows = document.querySelectorAll('.item-list .item-row');
+      const src = rows[4], dst = rows[1];
+      const dt = new DataTransfer();
+      const r = dst.getBoundingClientRect();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+      return new Promise((ok) => setTimeout(() => {
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + 2 }));
+        setTimeout(() => { dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + 2 })); ok(1); }, 100);
+      }, 100));
+    })()`);
+    await wait(1500);
+    await shot("full-drag-done");
+    out.order = unity.getProject(p.id)?.settings.order;
+    fs.writeFileSync(path.join(dir, "full.json"), JSON.stringify(out, null, 2));
     quitting = true; flush(); app.quit(); return;
   }
   await js(`document.querySelector('tr.clickable')?.click()`);

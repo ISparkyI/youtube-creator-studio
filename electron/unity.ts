@@ -114,6 +114,17 @@ function toProject(r: any): UnityProject {
   if (items.length) settings.order = settings.order.filter((id) => items.some((i) => i.id === id));
   if (!settings.options) settings.options = {};
   if (mode === "single") settings.order = settings.order.length ? settings.order.slice(0, 1) : items.slice(0, 1).map((i) => i.id);
+  // simulations the app sees for the first time go to the top (checked), so a fresh one leads the next video
+  if (mode === "compilation" && items.length) {
+    const ids = items.map((i) => i.id);
+    const known = settings.known;
+    const fresh = known ? ids.filter((id) => !known.includes(id)) : [];
+    if (!known || fresh.length || known.length !== ids.length) {
+      if (fresh.length) settings.order = [...fresh, ...settings.order.filter((id) => !fresh.includes(id))];
+      settings.known = ids;
+      run("UPDATE unity_projects SET settings = ? WHERE id = ?", [JSON.stringify(settings), r.id]);
+    }
+  }
   return {
     id: r.id, path: r.path, name: r.name, unityVersion: version,
     editorPath, editorFound: !!editorPath && fs.existsSync(editorPath),

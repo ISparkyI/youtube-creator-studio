@@ -132,6 +132,8 @@ export interface RecordSettings {
   outputDir: string;
   /** per item: option key -> value */
   options: Record<string, Record<string, string>>;
+  /** items the app has already seen (new ones go to the top of the order) */
+  known?: string[];
 }
 
 export interface UnityProject {

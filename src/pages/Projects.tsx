@@ -128,6 +128,23 @@ export default function Projects() {
 
 function ProjectCard({ project: p, onChanged }: { project: UnityProject; onChanged: () => void }) {
   const [msg, setMsg] = useState("");
+  const [reloading, setReloading] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const reload = async () => {
+    setReloading(true); setErrors([]);
+    setMsg(p.unityOpen ? "Unity перекомпілює скрипти…" : "");
+    const before = p.items.map((i) => i.id);
+    const r = await api.reloadProject(p.id);
+    setReloading(false);
+    onChanged();
+    const now = await api.refreshProject(p.id);
+    const added = (now?.items || []).filter((i) => !before.includes(i.id)).map((i) => i.id);
+    const removed = before.filter((id) => !(now?.items || []).some((i) => i.id === id));
+    setErrors(r.errors);
+    setMsg(r.ok
+      ? [r.closed ? r.message : "Оновлено", added.length ? `нові: ${added.join(", ")}` : "", removed.length ? `зникли: ${removed.join(", ")}` : "", !r.closed && !added.length && !removed.length ? "список без змін" : ""].filter(Boolean).join(" · ")
+      : r.message);
+  };
   const open = async () => {
     const r = await api.openInUnity(p.id);
     setMsg(r.ok ? (p.unityOpen ? "Unity вже відкритий." : "Запускаю Unity…") : r.error || "");
@@ -151,6 +168,9 @@ function ProjectCard({ project: p, onChanged }: { project: UnityProject; onChang
           </div>
         </div>
         <div className="row">
+          <button className="btn small" onClick={reload} disabled={reloading} title="Підтягнути зміни з проєкту (нові симуляції, виправлення)" data-test="reload-project">
+            {reloading ? <span className="spin" /> : <Icon name="refresh" size={14} />} Оновити
+          </button>
           <button className="btn small" onClick={open}><Icon name="external" size={14} /> Відкрити в Unity</button>
           <button className="btn small ghost" onClick={async () => { await api.chooseEditor(p.id); onChanged(); }}>Вказати Unity.exe</button>
           <button className="btn small ghost icon-btn" title="Прибрати зі списку (файли не видаляються)"
@@ -165,7 +185,8 @@ function ProjectCard({ project: p, onChanged }: { project: UnityProject; onChang
           Він підключиться сам, щойно Unity відкриє проєкт і скомпілює скрипти. {p.unityOpen ? "Unity відкритий — зачекай кілька секунд." : "Натисни «Відкрити в Unity»."}
         </div>
       )}
-      {msg && <div className="muted mt">{msg}</div>}
+      {msg && <div className={errors.length ? "error-box mt" : "muted mt"}>{msg}</div>}
+      {errors.length > 0 && <pre className="md-code mt" style={{ maxHeight: 200, whiteSpace: "pre-wrap" }}>{errors.join("\n")}</pre>}
     </div>
   );
 }

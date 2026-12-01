@@ -180,3 +180,58 @@ export function estimateSeconds(item: UnityItem | undefined, settings?: RecordSe
   if (item.expected) return item.expected * games;
   return Math.min(item.maxDuration || 45, 42) + 4;
 }
+
+// ------------------------------------------------------------------ Unity editor log (compile errors)
+
+export function editorLog(): string {
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Unity", "Editor", "Editor.log");
+  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Logs", "Unity", "Editor.log");
+  return path.join(os.homedir(), ".config", "unity3d", "Editor.log");
+}
+
+export function fileSize(f: string): number { try { return fs.statSync(f).size; } catch { return 0; } }
+
+export function compileErrors(logFile: string, from: number): string[] {
+  try {
+    const size = fileSize(logFile);
+    const start = size < from ? 0 : from; // log was rotated (Unity restarted)
+    const fd = fs.openSync(logFile, "r");
+    const len = Math.min(size - start, 2_000_000);
+    const buf = Buffer.alloc(Math.max(0, len));
+    fs.readSync(fd, buf, 0, buf.length, size - len);
+    fs.closeSync(fd);
+    const set = new Set<string>();
+    for (const m of buf.toString("utf8").matchAll(/^(Assets\/[^\r\n]*\.cs\(\d+,\d+\): error CS\d+: [^\r\n]*)$/gm)) set.add(m[1]);
+    return [...set].slice(0, 30);
+  } catch { return []; }
+}
+
+
+/** Asks the open editor to reimport/recompile (bridge "refresh"), waits until it reports back. */
+export async function refreshInUnity(project: UnityProject, timeoutMs = 150e3): Promise<{ ok: boolean; errors: string[]; message: string }> {
+  const dir = bridgeDir(project.path);
+  const done = path.join(dir, "refresh.done");
+  const before = (() => { try { return fs.statSync(done).mtimeMs; } catch { return 0; } })();
+  const log = editorLog();
+  const logFrom = fileSize(log);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "refresh"), "1");
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    await new Promise((r) => setTimeout(r, 1000));
+    let t = 0;
+    try { t = fs.statSync(done).mtimeMs; } catch { /* not yet */ }
+    if (t > before) {
+      const errors = compileErrors(log, logFrom);
+      return errors.length
+        ? { ok: false, errors, message: `Unity знайшов помилки компіляції (${errors.length})` }
+        : { ok: true, errors: [], message: "Оновлено" };
+    }
+    // errors show up in the log even while the old scripts keep running
+    if (Date.now() - started > 20e3) {
+      const errors = compileErrors(log, logFrom);
+      if (errors.length) return { ok: false, errors, message: `Unity знайшов помилки компіляції (${errors.length})` };
+    }
+  }
+  return { ok: false, errors: [], message: "Unity не відповів. Можливо, він у Play mode або чекає на якесь вікно — глянь у Unity." };
+}

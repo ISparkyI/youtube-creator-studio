@@ -39,6 +39,7 @@ const api: Api & { onNavigate(cb: (page: string) => void): () => void; getUpdate
   addProject: () => ipcRenderer.invoke("projects:add"),
   removeProject: (id) => ipcRenderer.invoke("projects:remove", id),
   refreshProject: (id) => ipcRenderer.invoke("projects:refresh", id),
+  reloadProject: (id) => ipcRenderer.invoke("projects:reload", id),
   saveProjectSettings: (id, s) => ipcRenderer.invoke("projects:settings", id, s),
   chooseEditor: (id) => ipcRenderer.invoke("projects:editor", id),
   chooseOutputDir: (id) => ipcRenderer.invoke("projects:outputDir", id),

@@ -444,6 +444,8 @@ export interface Api {
   addProject(): Promise<{ ok: boolean; project?: UnityProject; error?: string }>;
   removeProject(id: string): Promise<void>;
   refreshProject(id: string): Promise<UnityProject | null>;
+  /** Unity open: recompile and re-read the simulations; closed: re-read what the bridge wrote last. */
+  reloadProject(id: string): Promise<{ ok: boolean; errors: string[]; message: string; closed?: boolean }>;
   saveProjectSettings(id: string, s: RecordSettings): Promise<UnityProject | null>;
   chooseEditor(id: string): Promise<UnityProject | null>;
   chooseOutputDir(id: string): Promise<UnityProject | null>;

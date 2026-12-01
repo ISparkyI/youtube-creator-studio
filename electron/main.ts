@@ -228,6 +228,14 @@ function registerIpc(): void {
   });
   ipcMain.handle("projects:remove", (_e, id: string) => { unity.removeProject(id); send("data-changed", "projects"); });
   ipcMain.handle("projects:refresh", (_e, id: string) => unity.getProject(id));
+  ipcMain.handle("projects:reload", async (_e, id: string) => {
+    const p = unity.getProject(id);
+    if (!p) return { ok: false, errors: [], message: "Проєкт не знайдено" };
+    if (!p.unityOpen) return { ok: true, errors: [], message: "Unity закритий: список оновлено з останнього запуску. Нові скрипти підтягнуться, щойно Unity відкриє проєкт.", closed: true };
+    const r = await unity.refreshInUnity(p);
+    send("data-changed", "projects");
+    return r;
+  });
   ipcMain.handle("projects:settings", (_e, id: string, s: RecordSettings) => { unity.saveSettings(id, s); return unity.getProject(id); });
   ipcMain.handle("projects:editor", async (_e, id: string) => {
     const r = await dialog.showOpenDialog(win!, {
@@ -467,7 +475,15 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
   await js(`document.querySelector('[data-test=range-all]').click()`);
   await wait(3500);
   await shot("full-analytics-all");
-  if (process.env.CS_E2E_QUICK) { quitting = true; flush(); app.quit(); return; }
+  if (process.env.CS_E2E_QUICK) {
+    await go("projects", 3000);
+    await js(`document.querySelector('[data-test=reload-project]').click()`);
+    await wait(1500);
+    await shot("full-reload-busy");
+    await wait(6000);
+    await shot("full-reload-done");
+    quitting = true; flush(); app.quit(); return;
+  }
   await js(`document.querySelector('tr.clickable')?.click()`);
   await wait(2500);
   await shot("full-retention");

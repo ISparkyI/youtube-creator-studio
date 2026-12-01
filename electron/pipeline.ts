@@ -168,29 +168,6 @@ class Stop extends Error {}
 function check(): void { if (cancelled) throw new Stop("Зупинено"); }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function editorLog(): string {
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Unity", "Editor", "Editor.log");
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Logs", "Unity", "Editor.log");
-  return path.join(os.homedir(), ".config", "unity3d", "Editor.log");
-}
-
-function fileSize(f: string): number { try { return fs.statSync(f).size; } catch { return 0; } }
-
-function compileErrors(logFile: string, from: number): string[] {
-  try {
-    const size = fileSize(logFile);
-    const start = size < from ? 0 : from; // log was rotated (Unity restarted)
-    const fd = fs.openSync(logFile, "r");
-    const len = Math.min(size - start, 2_000_000);
-    const buf = Buffer.alloc(Math.max(0, len));
-    fs.readSync(fd, buf, 0, buf.length, size - len);
-    fs.closeSync(fd);
-    const set = new Set<string>();
-    for (const m of buf.toString("utf8").matchAll(/^(Assets\/[^\r\n]*\.cs\(\d+,\d+\): error CS\d+: [^\r\n]*)$/gm)) set.add(m[1]);
-    return [...set].slice(0, 30);
-  } catch { return []; }
-}
-
 function newestScript(dir: string, depth = 0): number {
   let t = 0;
   if (depth > 12) return 0;
@@ -300,10 +277,10 @@ async function execute(): Promise<void> {
       if (!changed) {
         finish("compile", true, "Скрипти не змінювались — компіляція не потрібна");
       } else {
-        const logFile = editorLog();
+        const logFile = unity.editorLog();
         for (let attempt = 0; ; attempt++) {
           const since = Date.now();
-          const logFrom = fileSize(logFile);
+          const logFrom = unity.fileSize(logFile);
           p = unity.getProject(p.id)!;
           if (!p.unityOpen) {
             log("compile", "Відкриваю Unity, щоб скомпілювати зміни…");
@@ -321,12 +298,16 @@ async function execute(): Promise<void> {
             const s = step("compile");
             s.progress = Math.min(0.95, (Date.now() - since) / (Math.max(30, s.estSec) * 1000));
             publish();
-            if (manifestTime(p) > since) { ok = true; break; }
+            if (manifestTime(p) > since) {
+              await sleep(1500);
+              ok = unity.compileErrors(logFile, logFrom).length === 0;
+              break;
+            }
             // errors can be read from the log long before the timeout
-            if (Date.now() - since > 25e3 && compileErrors(logFile, logFrom).length) break;
+            if (Date.now() - since > 25e3 && unity.compileErrors(logFile, logFrom).length) break;
           }
           if (ok) break;
-          const errors = compileErrors(logFile, logFrom);
+          const errors = unity.compileErrors(logFile, logFrom);
           if (!errors.length) throw new Error("Unity не перекомпілював проєкт вчасно. Відкрий Unity і подивись консоль.");
           if (attempt >= 2) throw new Error(`У коді лишились помилки компіляції:\n${errors.slice(0, 5).join("\n")}`);
           log("compile", `Помилки компіляції (${errors.length}) — Claude виправляє…`);

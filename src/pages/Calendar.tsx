@@ -23,7 +23,7 @@ function today(): string {
 function newPattern(): Pattern {
   return {
     id: Math.random().toString(36).slice(2, 10), name: "Довге відео", channelId: null, kind: "long",
-    weekdays: [6], times: ["12:00"], startDate: today(), color: COLORS[0], remindMinutes: 60, active: true,
+    weekdays: [6], everyDays: 0, times: ["12:00"], startDate: today(), color: COLORS[0], remindMinutes: 60, active: true,
   };
 }
 
@@ -111,7 +111,7 @@ export default function CalendarPage() {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>{p.name} {!p.active && <span className="chip">вимкнено</span>}</div>
                 <div className="sub">
-                  {DOW_ORDER.filter((d) => p.weekdays.includes(d)).map((d) => WEEKDAYS[d]).join(", ")} · {p.times.join(", ")}
+                  {p.everyDays > 0 ? everyLabel(p.everyDays) : DOW_ORDER.filter((d) => p.weekdays.includes(d)).map((d) => WEEKDAYS[d]).join(", ")} · {p.times.join(", ")}
                   {p.channelId && " · " + (channels.find((c) => c.id === p.channelId)?.title || "")}
                 </div>
               </div>
@@ -180,11 +180,30 @@ function PatternEditor({ value, channels, onClose }: { value: Pattern; channels:
             </select>
           </label>
         </div>
-        <label className="field">Дні тижня
+        <div className="field">Як часто
+          <div className="tabs">
+            <button className={!p.everyDays ? "active" : ""} onClick={() => set({ everyDays: 0 })}>Дні тижня</button>
+            <button className={p.everyDays > 0 ? "active" : ""} onClick={() => set({ everyDays: p.everyDays || 2 })} data-test="every-mode">Кожні N днів</button>
+          </div>
+        </div>
+        {!p.everyDays ? (
           <div className="weekday-picker">
             {DOW_ORDER.map((d) => <button key={d} className={p.weekdays.includes(d) ? "on" : ""} onClick={() => toggleDay(d)}>{WEEKDAYS[d]}</button>)}
           </div>
-        </label>
+        ) : (
+          <div className="col" style={{ gap: 8 }}>
+            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+              {[1, 2, 3, 4, 7].map((n) => (
+                <button key={n} className={"btn small" + (p.everyDays === n ? " primary" : "")} onClick={() => set({ everyDays: n })}>{everyLabel(n)}</button>
+              ))}
+              <span className="row" style={{ gap: 6, fontSize: 13 }}>
+                кожні <input className="input" type="number" min={1} max={60} value={p.everyDays} style={{ width: 70, padding: "6px 8px" }}
+                             onChange={(e) => set({ everyDays: Math.max(1, Math.min(60, Number(e.target.value) || 1)) })} /> дн.
+              </span>
+            </div>
+            <div className="faint" style={{ fontSize: 12 }}>Найближчі дні: {nextDays(p).join(", ")} — відлік від дати «Починаючи з».</div>
+          </div>
+        )}
         <label className="field">Час (за твоїм часовим поясом)
           <div className="row" style={{ flexWrap: "wrap" }}>
             {p.times.map((t) => (
@@ -210,7 +229,7 @@ function PatternEditor({ value, channels, onClose }: { value: Pattern; channels:
           {value.name && <button className="btn ghost" onClick={remove}><Icon name="trash" /> Видалити</button>}
           <div style={{ flex: 1 }} />
           <button className="btn" onClick={onClose}>Скасувати</button>
-          <button className="btn primary" onClick={save} disabled={!p.name.trim() || !p.weekdays.length || !p.times.length}>Зберегти</button>
+          <button className="btn primary" onClick={save} disabled={!p.name.trim() || (!p.everyDays && !p.weekdays.length) || !p.times.length}>Зберегти</button>
         </div>
       </div>
     </div>
@@ -242,4 +261,24 @@ function SlotEditor({ value, pattern, onClose }: { value: Slot; pattern?: Patter
       </div>
     </div>
   );
+}
+
+function everyLabel(n: number): string {
+  if (n === 1) return "щодня";
+  if (n === 2) return "через день";
+  if (n === 7) return "раз на тиждень";
+  return `кожні ${n} ${n < 5 ? "дні" : "днів"}`;
+}
+
+/** Preview of the next few posting days of an "every N days" pattern. */
+function nextDays(p: Pattern): string[] {
+  const [y, m, d] = p.startDate.split("-").map(Number);
+  const start = new Date(y, (m || 1) - 1, d || 1);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const out: string[] = [];
+  for (let day = new Date(Math.max(start.getTime(), today.getTime())); out.length < 5; day.setDate(day.getDate() + 1)) {
+    const n = Math.round((day.getTime() - start.getTime()) / 86400e3);
+    if (n >= 0 && n % p.everyDays === 0) out.push(day.toLocaleDateString("uk-UA", { day: "numeric", month: "short", weekday: "short" }));
+  }
+  return out;
 }

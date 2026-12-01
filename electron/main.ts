@@ -497,6 +497,16 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
     await wait(1500);
     await shot("full-drag-done");
     out.order = unity.getProject(p.id)?.settings.order;
+    cal.savePattern({ id: "pt-every", name: "Через день", channelId: null, kind: "long", weekdays: [], everyDays: 2, times: ["12:00", "18:00"],
+      startDate: new Date().toISOString().slice(0, 10), color: "#22c55e", remindMinutes: 60, active: true });
+    out.everySlots = cal.listSlots(Date.now() - 86400e3, Date.now() + 8 * 86400e3).filter((x) => x.patternId === "pt-every").map((x) => new Date(x.ts).toString().slice(0, 21));
+    await go("calendar", 2500);
+    await shot("full-calendar-every");
+    await js(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Новий'))?.click()`);
+    await wait(600);
+    await js(`document.querySelector('[data-test=every-mode]')?.click()`);
+    await wait(1000);
+    await shot("full-pattern-every");
     fs.writeFileSync(path.join(dir, "full.json"), JSON.stringify(out, null, 2));
     quitting = true; flush(); app.quit(); return;
   }

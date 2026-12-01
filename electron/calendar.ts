@@ -6,19 +6,19 @@ import type { Pattern, Slot, SlotStatus } from "../shared/types";
 export function listPatterns(): Pattern[] {
   return all<any>("SELECT * FROM patterns ORDER BY name").map((r) => ({
     id: r.id, name: r.name, channelId: r.channel_id || null, kind: r.kind,
-    weekdays: JSON.parse(r.weekdays || "[]"), times: JSON.parse(r.times || "[]"),
+    weekdays: JSON.parse(r.weekdays || "[]"), everyDays: Number(r.every_days || 0), times: JSON.parse(r.times || "[]"),
     startDate: r.start_date, color: r.color, remindMinutes: r.remind_minutes, active: !!r.active,
   }));
 }
 
 export function savePattern(p: Pattern): void {
-  run(`INSERT INTO patterns (id, name, channel_id, kind, weekdays, times, start_date, color, remind_minutes, active)
-       VALUES (?,?,?,?,?,?,?,?,?,?)
+  run(`INSERT INTO patterns (id, name, channel_id, kind, weekdays, every_days, times, start_date, color, remind_minutes, active)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET name=excluded.name, channel_id=excluded.channel_id, kind=excluded.kind,
-         weekdays=excluded.weekdays, times=excluded.times, start_date=excluded.start_date, color=excluded.color,
-         remind_minutes=excluded.remind_minutes, active=excluded.active`,
-    [p.id, p.name, p.channelId, p.kind, JSON.stringify(p.weekdays), JSON.stringify(p.times), p.startDate, p.color,
-      p.remindMinutes, p.active ? 1 : 0]);
+         weekdays=excluded.weekdays, every_days=excluded.every_days, times=excluded.times, start_date=excluded.start_date,
+         color=excluded.color, remind_minutes=excluded.remind_minutes, active=excluded.active`,
+    [p.id, p.name, p.channelId, p.kind, JSON.stringify(p.weekdays), Math.max(0, Math.round(p.everyDays || 0)), JSON.stringify(p.times),
+      p.startDate, p.color, p.remindMinutes, p.active ? 1 : 0]);
 }
 
 export function deletePattern(id: string): void {
@@ -39,12 +39,17 @@ export function listSlots(fromTs: number, toTs: number): Slot[] {
 
   const out = new Map<string, Slot>(stored);
   for (const p of listPatterns()) {
-    if (!p.active || !p.weekdays.length || !p.times.length) continue;
+    const every = p.everyDays > 0 ? p.everyDays : 0;
+    if (!p.active || (!every && !p.weekdays.length) || !p.times.length) continue;
     const start = parseDate(p.startDate).getTime();
     const day = new Date(Math.max(fromTs, start));
     day.setHours(0, 0, 0, 0);
     for (; day.getTime() <= toTs; day.setDate(day.getDate() + 1)) {
-      if (!p.weekdays.includes(day.getDay())) continue;
+      if (every) {
+        // whole days since the start date (rounded: DST days are 23/25 hours long)
+        const n = Math.round((day.getTime() - start) / 86400e3);
+        if (n < 0 || n % every !== 0) continue;
+      } else if (!p.weekdays.includes(day.getDay())) continue;
       for (const t of p.times) {
         const [hh, mm] = t.split(":").map(Number);
         const d = new Date(day);

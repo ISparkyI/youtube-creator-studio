@@ -59,8 +59,10 @@ export interface Pattern {
   name: string;
   channelId: string | null;
   kind: ContentKind;
-  /** 0 = Sunday ... 6 = Saturday */
+  /** 0 = Sunday ... 6 = Saturday (used when everyDays is 0) */
   weekdays: number[];
+  /** > 0: every N days counting from startDate (1 = daily, 2 = every other day); 0: by weekdays */
+  everyDays: number;
   /** "HH:MM" local time */
   times: string[];
   startDate: string; // YYYY-MM-DD

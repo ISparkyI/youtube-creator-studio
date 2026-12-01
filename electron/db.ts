@@ -77,7 +77,7 @@ function migrate(): void {
     );
   `);
   // columns added in later versions
-  for (const sql of ["ALTER TABLE recordings ADD COLUMN hints TEXT"]) {
+  for (const sql of ["ALTER TABLE recordings ADD COLUMN hints TEXT", "ALTER TABLE patterns ADD COLUMN every_days INTEGER DEFAULT 0"]) {
     try { db.run(sql); } catch { /* already there */ }
   }
   save();

@@ -26,6 +26,17 @@ const paths: Record<string, string> = {
   key: "M15 7a4 4 0 1 1-3.9 4.9L3 20v-3h3v-3h3l1.1-1.1A4 4 0 0 1 15 7z",
   check: "M5 12l5 5L20 7",
   x: "M6 6l12 12 M18 6L6 18",
+  play: "M7 4l13 8-13 8z",
+  stop: "M6 6h12v12H6z",
+  record: "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z",
+  folder: "M3 6h6l2 2h10v11H3z",
+  image: "M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M15 9a1.5 1.5 0 1 0 0-.01",
+  text: "M4 6h16 M4 12h16 M4 18h10",
+  up: "M6 15l6-6 6 6",
+  down: "M6 9l6 6 6-6",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  copy: "M8 8h12v12H8z M4 16V4h12",
+  unity: "M12 2l8.5 5v10L12 22l-8.5-5V7z M12 2v10 M20.5 7L12 12 M3.5 7L12 12 M12 12v10",
 };
 
 export default function Icon({ name, size = 18, fill = false }: { name: keyof typeof paths | string; size?: number; fill?: boolean }) {

@@ -8,6 +8,7 @@ import ChannelDetailPage from "./pages/ChannelDetail";
 import CalendarPage from "./pages/Calendar";
 import SettingsPage from "./pages/Settings";
 import ComingSoon from "./pages/ComingSoon";
+import Projects from "./pages/Projects";
 
 export type Page = "dashboard" | "channels" | "calendar" | "projects" | "pipeline" | "assistant" | "settings";
 
@@ -15,7 +16,7 @@ const NAV: { id: Page; label: string; icon: string; soon?: string }[] = [
   { id: "dashboard", label: "Огляд", icon: "home" },
   { id: "channels", label: "Канали", icon: "channels" },
   { id: "calendar", label: "Календар", icon: "calendar" },
-  { id: "projects", label: "Проєкти Unity", icon: "projects", soon: "етап 2" },
+  { id: "projects", label: "Проєкти Unity", icon: "projects" },
   { id: "pipeline", label: "Виробництво", icon: "pipeline", soon: "етап 3" },
   { id: "assistant", label: "Асистент", icon: "assistant", soon: "етап 3" },
   { id: "settings", label: "Налаштування", icon: "settings" },
@@ -94,6 +95,8 @@ export default function App() {
             <Channels settings={settings} onOpen={setChannelId} onGo={go} />
           ) : page === "calendar" ? (
             <CalendarPage />
+          ) : page === "projects" ? (
+            <Projects />
           ) : page === "settings" ? (
             <SettingsPage settings={settings} onChange={setSettings} update={update} info={info} />
           ) : (

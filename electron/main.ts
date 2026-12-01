@@ -1,11 +1,15 @@
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, Menu, Notification, nativeImage, shell, Tray, nativeTheme } from "electron";
+import fs from "node:fs";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, nativeImage, shell, Tray, nativeTheme } from "electron";
 import { autoUpdater } from "electron-updater";
 import { openDb, flush, getSetting, setSetting } from "./db";
 import { getApiKey, setApiKey } from "./secrets";
 import * as yt from "./youtube";
 import * as cal from "./calendar";
-import type { Settings, UpdateState, Theme } from "../shared/types";
+import * as unity from "./unity";
+import * as rec from "./recorder";
+import { DEFAULT_META_TEMPLATE } from "../shared/meta";
+import type { Settings, UpdateState, Theme, RecordSettings, VideoMeta } from "../shared/types";
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -70,6 +74,10 @@ function createWindow(): void {
   });
   win.once("ready-to-show", () => win?.show());
   win.on("close", (e) => {
+    if (!quitting && rec.current() && ["launching", "waiting", "preparing", "recording", "finalizing"].includes(rec.current()!.stage) && !readSettings().minimizeToTray) {
+      const c = dialog.showMessageBoxSync(win!, { type: "warning", buttons: ["Залишити", "Закрити все одно"], defaultId: 0, message: "Іде запис відео. Якщо закрити програму, Unity допише відео, але програма його не побачить." });
+      if (c === 0) { e.preventDefault(); return; }
+    }
     if (!quitting && readSettings().minimizeToTray && tray) {
       e.preventDefault();
       win?.hide();
@@ -189,6 +197,73 @@ function registerIpc(): void {
   ipcMain.handle("slots:list", (_e, from: number, to: number) => cal.listSlots(from, to));
   ipcMain.handle("slots:update", (_e, s) => { cal.updateSlot(s); send("data-changed", "calendar"); });
 
+  // ---- Unity projects & recording
+  ipcMain.handle("projects:list", () => unity.listProjects());
+  ipcMain.handle("projects:add", async () => {
+    const r = await dialog.showOpenDialog(win!, { title: "Папка проєкту Unity", properties: ["openDirectory"] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    try { const project = unity.addProject(r.filePaths[0]); send("data-changed", "projects"); return { ok: true, project }; }
+    catch (e: any) { return { ok: false, error: String(e?.message || e) }; }
+  });
+  ipcMain.handle("projects:remove", (_e, id: string) => { unity.removeProject(id); send("data-changed", "projects"); });
+  ipcMain.handle("projects:refresh", (_e, id: string) => unity.getProject(id));
+  ipcMain.handle("projects:settings", (_e, id: string, s: RecordSettings) => { unity.saveSettings(id, s); return unity.getProject(id); });
+  ipcMain.handle("projects:editor", async (_e, id: string) => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: "Unity.exe потрібної версії", properties: ["openFile"],
+      filters: process.platform === "win32" ? [{ name: "Unity", extensions: ["exe"] }] : [],
+    });
+    if (!r.canceled && r.filePaths[0]) unity.setEditorPath(id, r.filePaths[0]);
+    return unity.getProject(id);
+  });
+  ipcMain.handle("projects:outputDir", async (_e, id: string) => {
+    const p = unity.getProject(id);
+    if (!p) return null;
+    const r = await dialog.showOpenDialog(win!, { title: "Куди зберігати відео", defaultPath: p.settings.outputDir, properties: ["openDirectory", "createDirectory"] });
+    if (!r.canceled && r.filePaths[0]) unity.saveSettings(id, { ...p.settings, outputDir: r.filePaths[0] });
+    return unity.getProject(id);
+  });
+  ipcMain.handle("projects:open", (_e, id: string) => {
+    const p = unity.getProject(id);
+    return p ? rec.openInUnity(p) : { ok: false, error: "Проєкт не знайдено" };
+  });
+  ipcMain.handle("record:start", (_e, id: string) => {
+    const p = unity.getProject(id);
+    return p ? rec.start(p) : { ok: false, error: "Проєкт не знайдено" };
+  });
+  ipcMain.handle("record:cancel", () => rec.cancel());
+  ipcMain.handle("record:job", () => rec.current());
+  ipcMain.handle("recordings:list", (_e, projectId?: string) => rec.listRecordings(projectId));
+  ipcMain.handle("recordings:delete", (_e, id: string, files: boolean) => { rec.deleteRecording(id, files); send("data-changed", "recordings"); });
+  ipcMain.handle("recordings:thumbnail", (_e, id: string, dataUrl: string) => {
+    try { const p = rec.saveThumbnail(id, dataUrl); send("data-changed", "recordings"); return { ok: true, path: p }; }
+    catch (e: any) { return { ok: false, error: String(e?.message || e) }; }
+  });
+  ipcMain.handle("recordings:meta", (_e, id: string, meta: VideoMeta) => { rec.saveMeta(id, meta); send("data-changed", "recordings"); });
+  ipcMain.handle("recordings:slot", (_e, id: string, slotId: string | null) => {
+    const r = rec.getRecording(id);
+    if (!r) return;
+    rec.setSlot(id, slotId);
+    if (slotId) {
+      const ts = Number(slotId.split("|")[1]);
+      const slot = cal.listSlots(ts - 1, ts + 1).find((s) => s.id === slotId);
+      if (slot) cal.updateSlot({ ...slot, status: slot.status === "published" ? slot.status : "ready", title: slot.title || r.meta?.title || `Відео ${r.projectName}` });
+    }
+    send("data-changed", "recordings");
+    send("data-changed", "calendar");
+  });
+  ipcMain.handle("meta:template:get", () => getSetting("metaTemplate") || DEFAULT_META_TEMPLATE);
+  ipcMain.handle("meta:template:set", (_e, t: string) => setSetting("metaTemplate", t));
+  ipcMain.handle("file:open", (_e, p: string) => { if (p && fs.existsSync(p)) void shell.openPath(p); });
+  ipcMain.handle("file:show", (_e, p: string) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
+  ipcMain.handle("file:image", (_e, p: string) => {
+    try {
+      if (!/\.(png|jpe?g)$/i.test(p)) return null;
+      const b = fs.readFileSync(p);
+      return `data:image/${/\.png$/i.test(p) ? "png" : "jpeg"};base64,${b.toString("base64")}`;
+    } catch { return null; }
+  });
+
   ipcMain.handle("update:check", () => { if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => undefined); });
   ipcMain.handle("update:install", () => { quitting = true; autoUpdater.quitAndInstall(); });
   ipcMain.handle("update:state", () => updateState);
@@ -207,7 +282,7 @@ async function captureShots(dir: string): Promise<void> {
     writeSettings({ theme });
     win?.reload();
     await wait(2500);
-    for (const page of ["dashboard", "channels", "calendar", "settings", "pipeline"]) {
+    for (const page of ["dashboard", "channels", "calendar", "settings", "projects"]) {
       send("navigate", page);
       await wait(1200);
       const img = await win!.webContents.capturePage();
@@ -224,6 +299,47 @@ async function captureShots(dir: string): Promise<void> {
   app.quit();
 }
 
+/** End-to-end check with a fake Unity (CS_FAKE_UNITY): connect project, record, open the editors, screenshot. */
+async function e2e(dir: string, projectPath: string): Promise<void> {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const shot = async (name: string) => fs.writeFileSync(path.join(dir, name + ".png"), (await win!.webContents.capturePage()).toPNG());
+  const js = (code: string) => win!.webContents.executeJavaScript(code);
+  await wait(2500);
+  const p = unity.addProject(projectPath);
+  rec.openInUnity(p);                       // fake bridge writes its manifest
+  for (const theme of ["dark", "light"] as const) {
+    writeSettings({ theme });
+    win?.reload();
+    await wait(3000);
+    send("navigate", "projects");
+    await wait(2500);
+    await shot(`${theme}-projects`);
+    if (theme === "light") break;
+    await js(`document.querySelector('[data-test=record]').click()`);
+    await wait(9000);
+    await shot(`${theme}-recording`);
+    for (let i = 0; i < 120 && rec.current()?.stage !== "done"; i++) await wait(1000);
+    await wait(1500);
+    await shot(`${theme}-done`);
+    await js(`document.querySelector('[data-test=open-thumb]').click()`);
+    await wait(2500);
+    await shot(`${theme}-thumbnail`);
+    await js(`document.querySelector('[data-test=save-thumb]').click()`);
+    await wait(1500);
+    await js(`document.querySelector('.modal-back').click()`);
+    await wait(500);
+    await js(`document.querySelector('[data-test=open-meta]').click()`);
+    await wait(1500);
+    await shot(`${theme}-meta`);
+    await js(`document.querySelector('.modal-back').click()`);
+    await wait(500);
+  }
+  fs.writeFileSync(path.join(dir, "recordings.json"), JSON.stringify(rec.listRecordings(), null, 2));
+  quitting = true;
+  flush();
+  app.quit();
+}
+
 // ------------------------------------------------------------------ lifecycle
 
 if (!app.requestSingleInstanceLock()) {
@@ -235,10 +351,22 @@ if (!app.requestSingleInstanceLock()) {
     await openDb();
     nativeTheme.themeSource = readSettings().theme;
     registerIpc();
+    rec.init((j) => send("job", j), (r) => {
+      send("data-changed", "recordings");
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: r.state === "done" ? "Відео записане" : r.state === "cancelled" ? "Запис зупинено" : "Запис не вдався",
+        body: r.state === "done" ? `${r.projectName}: ${r.chapters.length} симуляцій, ${Math.round(r.durationSec / 60)} хв` : r.error,
+        icon: iconPath(),
+      });
+      n.on("click", () => { win?.show(); win?.focus(); send("navigate", "projects"); });
+      n.show();
+    });
     createWindow();
     createTray();
     setupUpdater();
-    if (process.env.CS_SHOTS) void captureShots(process.env.CS_SHOTS);
+    if (process.env.CS_E2E) void e2e(process.env.CS_E2E, process.env.CS_E2E_PROJECT || "");
+    else if (process.env.CS_SHOTS) void captureShots(process.env.CS_SHOTS);
     else { setTimeout(tick, 5000); setInterval(tick, 60e3); }
   });
   app.on("before-quit", () => { quitting = true; flush(); });

@@ -47,6 +47,17 @@ function migrate(): void {
     CREATE TABLE IF NOT EXISTS slots (
       id TEXT PRIMARY KEY, pattern_id TEXT, ts INTEGER, status TEXT, title TEXT, note TEXT, notified INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS unity_projects (
+      id TEXT PRIMARY KEY, path TEXT, name TEXT, editor_path TEXT, settings TEXT, added_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS recordings (
+      id TEXT PRIMARY KEY, project_id TEXT, created_at INTEGER, state TEXT, error TEXT, folder TEXT, video TEXT,
+      video_bytes INTEGER, duration REAL, chapters TEXT, thumbnail TEXT, meta TEXT, slot_id TEXT, settings TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_rec ON recordings(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS item_durations (
+      project_id TEXT, item TEXT, seconds REAL, samples INTEGER, PRIMARY KEY (project_id, item)
+    );
   `);
   save();
 }

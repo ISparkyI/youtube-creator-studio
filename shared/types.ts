@@ -99,6 +99,97 @@ export interface AppInfo {
   dataPath: string;
 }
 
+// ------------------------------------------------------------------ Unity projects & recording
+
+export interface UnityItem {
+  id: string;
+  number: number;
+  title: string;
+  maxDuration: number;
+  /** average real length (seconds) measured in earlier recordings, null if never recorded */
+  avgDuration: number | null;
+}
+
+export interface RecordSettings {
+  order: string[];        // item ids in video order
+  width: number;
+  height: number;
+  fps: number;
+  bitrateMbps: number;    // 0 = encoder "High" preset
+  audio: boolean;
+  outputDir: string;
+}
+
+export interface UnityProject {
+  id: string;
+  path: string;
+  name: string;
+  unityVersion: string;
+  editorPath: string;
+  editorFound: boolean;
+  /** the Creator Studio bridge script answered (manifest present) */
+  bridge: boolean;
+  unityOpen: boolean;
+  items: UnityItem[];
+  defaultOrder: string[];
+  settings: RecordSettings;
+  addedAt: number;
+}
+
+export interface Crop { cx: number; cy: number; half: number }
+
+export interface Chapter {
+  id: string;
+  title: string;
+  stat: string;
+  start: number;
+  finish: number;
+  end: number;
+  maxDuration: number;
+  startFrame: string;   // absolute paths ("" if none)
+  endFrame: string;
+  crop: Crop;
+}
+
+export interface VideoMeta { title: string; description: string; tags: string[] }
+
+export type RecordingState = "running" | "done" | "error" | "cancelled";
+
+export interface Recording {
+  id: string;
+  projectId: string;
+  projectName: string;
+  createdAt: number;
+  state: RecordingState;
+  error: string;
+  folder: string;
+  video: string;
+  videoBytes: number;
+  durationSec: number;
+  chapters: Chapter[];
+  thumbnail: string;
+  meta: VideoMeta | null;
+  slotId: string | null;
+  settings: RecordSettings;
+}
+
+export type JobStage = "launching" | "waiting" | "preparing" | "recording" | "finalizing" | "done" | "error" | "cancelled";
+
+export interface JobProgress {
+  recordingId: string;
+  projectId: string;
+  stage: JobStage;
+  message: string;
+  index: number;
+  total: number;
+  items: { id: string; title: string; state: "pending" | "active" | "done"; seconds: number; progress: number }[];
+  overall: number;      // 0..1
+  etaSec: number | null;
+  elapsedSec: number;
+  videoSec: number;
+  speed: number;        // video seconds per real second
+}
+
 export interface Api {
   getInfo(): Promise<AppInfo>;
   getSettings(): Promise<Settings>;
@@ -124,4 +215,29 @@ export interface Api {
   onUpdate(cb: (s: UpdateState) => void): () => void;
   onDataChanged(cb: (what: string) => void): () => void;
   openExternal(url: string): Promise<void>;
+
+  listProjects(): Promise<UnityProject[]>;
+  addProject(): Promise<{ ok: boolean; project?: UnityProject; error?: string }>;
+  removeProject(id: string): Promise<void>;
+  refreshProject(id: string): Promise<UnityProject | null>;
+  saveProjectSettings(id: string, s: RecordSettings): Promise<UnityProject | null>;
+  chooseEditor(id: string): Promise<UnityProject | null>;
+  chooseOutputDir(id: string): Promise<UnityProject | null>;
+  openInUnity(id: string): Promise<{ ok: boolean; error?: string }>;
+
+  startRecording(projectId: string): Promise<{ ok: boolean; error?: string }>;
+  cancelRecording(): Promise<void>;
+  getJob(): Promise<JobProgress | null>;
+  onJob(cb: (j: JobProgress | null) => void): () => void;
+
+  listRecordings(projectId?: string): Promise<Recording[]>;
+  deleteRecording(id: string, deleteFiles: boolean): Promise<void>;
+  openPath(p: string): Promise<void>;
+  showInFolder(p: string): Promise<void>;
+  readImage(p: string): Promise<string | null>;
+  saveThumbnail(recordingId: string, dataUrl: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveMeta(recordingId: string, meta: VideoMeta): Promise<void>;
+  attachSlot(recordingId: string, slotId: string | null): Promise<void>;
+  getMetaTemplate(): Promise<string>;
+  setMetaTemplate(t: string): Promise<void>;
 }

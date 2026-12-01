@@ -1,15 +1,6 @@
 import type { Page } from "../App";
 
 const INFO: Partial<Record<Page, { title: string; steps: string[] }>> = {
-  projects: {
-    title: "Проєкти Unity — етап 2",
-    steps: [
-      "Підключаєш папку Unity-проєкту і шлях до Unity Editor",
-      "Програма бачить усі симуляції та сцени проєкту",
-      "Перевірка компіляції та автоматичний запис через Unity Recorder у фоні",
-      "Готові відео складаються у папку каналу",
-    ],
-  },
   pipeline: {
     title: "Виробництво — етап 3",
     steps: [

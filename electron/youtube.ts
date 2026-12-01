@@ -7,7 +7,7 @@ import type { Channel, ChannelDetail, ChannelSnapshot, Video } from "../shared/t
 const API = "https://www.googleapis.com/youtube/v3";
 const MAX_VIDEOS = 200;
 
-class YtError extends Error {}
+class YtError extends Error { reason = ""; }
 
 async function call(endpoint: string, params: Record<string, string>): Promise<any> {
   const key = getApiKey();
@@ -20,7 +20,9 @@ async function call(endpoint: string, params: Record<string, string>): Promise<a
     if (reason === "quotaExceeded") throw new YtError("Денна квота YouTube API вичерпана. Спробуй завтра.");
     if (reason === "keyInvalid" || res.status === 400 && String(body?.error?.message || "").includes("API key"))
       throw new YtError("Ключ YouTube API недійсний. Перевір його в Налаштуваннях.");
-    throw new YtError(`YouTube API: ${body?.error?.message || reason}`);
+    const e = new YtError(`YouTube API: ${String(body?.error?.message || reason).replace(/<[^>]+>/g, "")}`);
+    e.reason = String(reason);
+    throw e;
   }
   return body;
 }
@@ -90,7 +92,14 @@ export async function syncChannel(channelId: string, opts: { own?: boolean } = {
   const ids: string[] = [];
   let pageToken = "";
   while (uploads && ids.length < MAX_VIDEOS) {
-    const p = await call("playlistItems", { part: "contentDetails", playlistId: uploads, maxResults: "50", ...(pageToken ? { pageToken } : {}) });
+    let p: any;
+    try {
+      p = await call("playlistItems", { part: "contentDetails", playlistId: uploads, maxResults: "50", ...(pageToken ? { pageToken } : {}) });
+    } catch (e: any) {
+      // a channel with no public videos has no readable uploads playlist: just no videos
+      if (e instanceof YtError && (e.reason === "playlistNotFound" || e.reason === "404" || /playlist/i.test(e.message))) break;
+      throw e;
+    }
     for (const it of p.items || []) ids.push(it.contentDetails.videoId);
     pageToken = p.nextPageToken || "";
     if (!pageToken) break;

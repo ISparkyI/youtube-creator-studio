@@ -305,11 +305,11 @@ function registerIpc(): void {
   });
   ipcMain.handle("google:accounts", () => google.listAccounts());
   ipcMain.handle("google:remove", (_e, id: string) => google.removeAccount(id));
-  ipcMain.handle("analytics:overview", (_e, channelId: string, days: number, force?: boolean) => wrap(async () => {
-    const k = `${channelId}:${days}`;
+  ipcMain.handle("analytics:overview", (_e, channelId: string, range: any, force?: boolean) => wrap(async () => {
+    const k = `${channelId}:${JSON.stringify(range)}`;
     const c = analyticsCache.get(k);
     if (c && !force && Date.now() - c.at < 30 * 60e3) return c.data;
-    const data = await google.overview(channelId, days);
+    const data = await google.overview(channelId, range);
     analyticsCache.set(k, { at: Date.now(), data });
     return data;
   }));
@@ -464,6 +464,10 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
   await shot("full-assistant");
   await go("analytics", 4000);
   await shot("full-analytics");
+  await js(`document.querySelector('[data-test=range-all]').click()`);
+  await wait(3500);
+  await shot("full-analytics-all");
+  if (process.env.CS_E2E_QUICK) { quitting = true; flush(); app.quit(); return; }
   await js(`document.querySelector('tr.clickable')?.click()`);
   await wait(2500);
   await shot("full-retention");

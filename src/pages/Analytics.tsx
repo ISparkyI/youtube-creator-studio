@@ -3,9 +3,27 @@ import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, LineChart, Line, X
 import { api } from "../api";
 import Icon from "../components/Icon";
 import { compact, duration, num } from "../format";
-import type { AnalyticsOverview, GoogleAccount, TopVideo, VideoAnalytics } from "../../shared/types";
+import type { AnalyticsOverview, AnalyticsRange, GoogleAccount, TopVideo, VideoAnalytics } from "../../shared/types";
 
 const PERIODS = [{ d: 7, l: "7 днів" }, { d: 28, l: "28 днів" }, { d: 90, l: "90 днів" }, { d: 365, l: "Рік" }];
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Long ranges: one point per month instead of thousands of days. */
+function byMonth(rows: Record<string, any>[]): Record<string, any>[] {
+  if (rows.length <= 400) return rows;
+  const m = new Map<string, Record<string, any>>();
+  for (const r of rows) {
+    const k = String(r.day).slice(0, 7);
+    const cur = m.get(k) || { day: k };
+    for (const [key, v] of Object.entries(r)) if (key !== "day" && typeof v === "number") cur[key] = (cur[key] || 0) + v;
+    m.set(k, cur);
+  }
+  const out = [...m.values()];
+  // the current month with only a few days in it would look like a crash
+  const lastKey = String(rows[rows.length - 1].day).slice(0, 7);
+  if (rows.filter((r) => String(r.day).startsWith(lastKey)).length < 7) out.pop();
+  return out;
+}
 
 const TRAFFIC: Record<string, string> = {
   YT_SEARCH: "Пошук YouTube", SUGGESTED: "Рекомендовані відео", RELATED_VIDEO: "Повʼязані відео", BROWSE: "Головна і підписки",
@@ -23,7 +41,7 @@ try { regionNames = new Intl.DisplayNames(["uk"], { type: "region" }); } catch {
 const country = (c: string) => { try { return regionNames?.of(c) || c; } catch { return c; } };
 
 const tooltipStyle = { background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 10 };
-const dayTick = (d: string) => { const [, m, dd] = d.split("-"); return `${+dd}.${m}`; };
+const dayTick = (d: string) => { const [y, m, dd] = String(d).split("-"); return dd ? `${+dd}.${m}` : `${m}.${y.slice(2)}`; };
 
 function delta(cur?: number, prev?: number): { text: string; cls: string } | null {
   if (cur == null || prev == null || !prev) return null;
@@ -34,7 +52,9 @@ function delta(cur?: number, prev?: number): { text: string; cls: string } | nul
 export default function Analytics() {
   const [accounts, setAccounts] = useState<GoogleAccount[] | null>(null);
   const [channel, setChannel] = useState("");
-  const [days, setDays] = useState(28);
+  const [range, setRange] = useState<AnalyticsRange>({ kind: "days", days: 28 });
+  const [custom, setCustom] = useState({ start: isoDay(new Date(Date.now() - 60 * 86400e3)), end: isoDay(new Date()) });
+  const [showCustom, setShowCustom] = useState(false);
   const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -47,11 +67,11 @@ export default function Analytics() {
   const load = async (force = false) => {
     if (!channel) return;
     setBusy(true); setError("");
-    const r = await api.analytics(channel, days, force);
+    const r = await api.analytics(channel, range, force);
     setBusy(false);
     if (r.ok) setData(r.data!); else { setError(r.error || "Помилка"); setData(null); }
   };
-  useEffect(() => { load(); }, [channel, days]);
+  useEffect(() => { load(); }, [channel, JSON.stringify(range)]);
 
   if (!accounts) return null;
   if (!accounts.length) {
@@ -68,9 +88,10 @@ export default function Analytics() {
   }
 
   const t = data?.totals || {};
-  const pr = data?.previous || {};
-  const daily = (data?.daily || []).map((d) => ({ ...d, hours: (d.estimatedMinutesWatched || 0) / 60, net: (d.subscribersGained || 0) - (d.subscribersLost || 0) }));
-  const revenueDaily = data?.revenueDaily || [];
+  const pr = (data?.hasPrevious ? data?.previous : null) || {};
+  const daily = byMonth(data?.daily || []).map((d) => ({ ...d, hours: (d.estimatedMinutesWatched || 0) / 60, net: (d.subscribersGained || 0) - (d.subscribersLost || 0) }));
+  const revenueDaily = byMonth(data?.revenueDaily || []);
+  const monthly = (data?.daily || []).length > 400;
   const trafficTotal = (data?.traffic || []).reduce((s, r) => s + (r.views || 0), 0) || 1;
   const devTotal = (data?.devices || []).reduce((s, r) => s + (r.views || 0), 0) || 1;
   const kpis = [
@@ -89,10 +110,22 @@ export default function Analytics() {
           {accounts.map((a) => <option key={a.channelId} value={a.channelId}>{a.title}</option>)}
         </select>
         <div className="tabs">
-          {PERIODS.map((p) => <button key={p.d} className={days === p.d ? "active" : ""} onClick={() => setDays(p.d)}>{p.l}</button>)}
+          {PERIODS.map((p) => (
+            <button key={p.d} className={range.kind === "days" && range.days === p.d && !showCustom ? "active" : ""} onClick={() => { setShowCustom(false); setRange({ kind: "days", days: p.d }); }}>{p.l}</button>
+          ))}
+          <button className={range.kind === "all" && !showCustom ? "active" : ""} onClick={() => { setShowCustom(false); setRange({ kind: "all" }); }} data-test="range-all">Весь час</button>
+          <button className={showCustom || range.kind === "custom" ? "active" : ""} onClick={() => setShowCustom(true)}>Період…</button>
         </div>
+        {showCustom && (
+          <div className="row range-pick">
+            <input type="date" className="input" value={custom.start} max={custom.end} onChange={(e) => setCustom({ ...custom, start: e.target.value })} />
+            <span className="faint">—</span>
+            <input type="date" className="input" value={custom.end} min={custom.start} max={isoDay(new Date())} onChange={(e) => setCustom({ ...custom, end: e.target.value })} />
+            <button className="btn small primary" disabled={!custom.start || !custom.end} onClick={() => { setRange({ kind: "custom", ...custom }); setShowCustom(false); }}>Показати</button>
+          </div>
+        )}
         <div style={{ flex: 1 }} />
-        {data && <span className="faint" style={{ fontSize: 12 }}>{data.start} — {data.end} · дані YouTube відстають на 1–3 дні</span>}
+        {data && <span className="faint" style={{ fontSize: 12 }}>{data.start} — {data.end}{monthly ? " · по місяцях" : ""} · дані YouTube відстають на 1–3 дні</span>}
         <button className="btn small" onClick={() => load(true)} disabled={busy}>{busy ? <span className="spin" /> : <Icon name="refresh" size={14} />} Оновити</button>
       </div>
       {accounts.find((a) => a.channelId === channel)?.error && <div className="error-box">{accounts.find((a) => a.channelId === channel)!.error}</div>}
@@ -139,7 +172,7 @@ export default function Analytics() {
               </ResponsiveContainer>
             </div>
             <div className="card">
-              <h3>Підписники за день</h3>
+              <h3>Підписники {monthly ? "за місяць" : "за день"}</h3>
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={daily}>
                   <CartesianGrid stroke="var(--line)" vertical={false} />
@@ -153,7 +186,7 @@ export default function Analytics() {
               </ResponsiveContainer>
             </div>
             <div className="card">
-              <h3>Дохід за день</h3>
+              <h3>Дохід {monthly ? "за місяць" : "за день"}</h3>
               {revenueDaily.length && !data.revenueError ? (
                 <ResponsiveContainer width="100%" height={200}>
                   <LineChart data={revenueDaily}>

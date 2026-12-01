@@ -367,3 +367,6 @@ tr.clickable:hover td { background: var(--panel-2); }
 .md { min-width: 0; overflow-wrap: anywhere; }
 .md-code { max-width: 100%; white-space: pre; }
 .chat-head .small-select { max-width: 220px; }
+.range-pick { gap: 8px; }
+.range-pick .input { width: 150px; padding: 7px 10px; color-scheme: dark; }
+[data-theme=light] .range-pick .input { color-scheme: light; }

@@ -289,9 +289,16 @@ export interface TopVideo {
   durationSec?: number;
 }
 
+export type AnalyticsRange =
+  | { kind: "days"; days: number }
+  | { kind: "all" }
+  | { kind: "custom"; start: string; end: string };   // YYYY-MM-DD
+
 export interface AnalyticsOverview {
   channelId: string;
   days: number;
+  /** previous-period comparison exists (not for "all time") */
+  hasPrevious: boolean;
   start: string;
   end: string;
   fetchedAt: number;
@@ -463,7 +470,7 @@ export interface Api {
   googleSignIn(): Promise<{ ok: boolean; account?: GoogleAccount; error?: string }>;
   googleAccounts(): Promise<GoogleAccount[]>;
   googleRemove(channelId: string): Promise<void>;
-  analytics(channelId: string, days: number, force?: boolean): Promise<{ ok: boolean; data?: AnalyticsOverview; error?: string }>;
+  analytics(channelId: string, range: AnalyticsRange, force?: boolean): Promise<{ ok: boolean; data?: AnalyticsOverview; error?: string }>;
   videoAnalytics(channelId: string, videoId: string, publishedAt: number): Promise<{ ok: boolean; data?: VideoAnalytics; error?: string }>;
   startUpload(p: Omit<UploadParams, "file" | "fileBytes" | "thumbnail"> & { useThumbnail: boolean }): Promise<{ ok: boolean; job?: UploadJob; error?: string }>;
   cancelUpload(id: string): Promise<void>;

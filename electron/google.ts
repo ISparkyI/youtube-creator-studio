@@ -6,7 +6,7 @@ import http from "node:http";
 import { shell } from "electron";
 import { all, get, getSetting, run, setSetting } from "./db";
 import { decrypt, encrypt } from "./secrets";
-import type { AnalyticsOverview, GoogleAccount, GoogleConfig, Report, TopVideo, UploadParams, VideoAnalytics } from "../shared/types";
+import type { AnalyticsOverview, AnalyticsRange, GoogleAccount, GoogleConfig, Report, TopVideo, UploadParams, VideoAnalytics } from "../shared/types";
 
 const AUTH_URL = process.env.CS_GOOGLE_AUTH || "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = process.env.CS_GOOGLE_TOKEN || "https://oauth2.googleapis.com/token";
@@ -196,15 +196,37 @@ async function settle<T>(p: Promise<T>): Promise<{ data: T | null; error: string
   try { return { data: await p, error: "" }; } catch (e: any) { return { data: null, error: String(e?.message || e) }; }
 }
 
-export async function overview(channelId: string, days: number): Promise<AnalyticsOverview> {
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400e3);
+const created = new Map<string, string>();
+
+/** The day the channel was created (for "all time"). */
+async function channelCreated(channelId: string): Promise<string> {
+  if (created.has(channelId)) return created.get(channelId)!;
+  const j = await gjson(channelId, `${API}/youtube/v3/channels?part=snippet&mine=true`);
+  const d = j.items?.[0]?.snippet?.publishedAt ? isoDay(new Date(j.items[0].snippet.publishedAt)) : "2006-01-01";
+  created.set(channelId, d);
+  return d;
+}
+
+export async function overview(channelId: string, range: AnalyticsRange): Promise<AnalyticsOverview> {
+  const today = isoDay(new Date());
+  let startStr: string, endStr: string;
+  if (range.kind === "days") { startStr = isoDay(new Date(Date.now() - range.days * 86400e3)); endStr = today; }
+  else if (range.kind === "all") { startStr = await channelCreated(channelId); endStr = today; }
+  else {
+    startStr = range.start <= range.end ? range.start : range.end;
+    endStr = range.start <= range.end ? range.end : range.start;
+    if (endStr > today) endStr = today;
+  }
+  const start = new Date(startStr + "T00:00:00Z");
+  const end = new Date(endStr + "T00:00:00Z");
+  const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400e3));
+  const hasPrevious = range.kind !== "all";
   const prevStart = new Date(start.getTime() - days * 86400e3);
-  const base = { start: isoDay(start), end: isoDay(end) };
+  const base = { start: startStr, end: endStr };
   const core = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost,likes,comments,shares";
   const [totals, prev, daily, revenue, revenueDaily, top, traffic, countries, devices, contentType] = await Promise.all([
     settle(report(channelId, { ...base, metrics: core })),
-    settle(report(channelId, { start: isoDay(prevStart), end: isoDay(new Date(start.getTime() - 86400e3)), metrics: core })),
+    hasPrevious ? settle(report(channelId, { start: isoDay(prevStart), end: isoDay(new Date(start.getTime() - 86400e3)), metrics: core })) : Promise.resolve({ data: null, error: "" }),
     settle(report(channelId, { ...base, metrics: "views,estimatedMinutesWatched,subscribersGained,subscribersLost", dimensions: "day", sort: "day" })),
     settle(report(channelId, { ...base, metrics: "estimatedRevenue,playbackBasedCpm,monetizedPlaybacks" })),
     settle(report(channelId, { ...base, metrics: "estimatedRevenue", dimensions: "day", sort: "day" })),
@@ -228,7 +250,7 @@ export async function overview(channelId: string, days: number): Promise<Analyti
   }
   if (totals.error && daily.error) throw new Error(totals.error);
   return {
-    channelId, days, start: base.start, end: base.end, fetchedAt: Date.now(),
+    channelId, days, hasPrevious, start: base.start, end: base.end, fetchedAt: Date.now(),
     totals: totals.data?.rows[0] || null, previous: prev.data?.rows[0] || null,
     daily: daily.data?.rows || [], revenue: revenue.data?.rows[0] || null, revenueDaily: revenueDaily.data?.rows || [],
     revenueError: revenue.error, top: (top.data?.rows || []).map((r) => ({ ...r, ...(videos[String(r.video)] || {}) })) as TopVideo[],

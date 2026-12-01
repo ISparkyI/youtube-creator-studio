@@ -87,6 +87,8 @@ export interface Settings {
   notifications: boolean;
   launchAtLogin: boolean;
   minimizeToTray: boolean;
+  /** Claude may run commands (PowerShell, Python…) in Claude Code's auto mode, where a safety classifier checks each action */
+  claudeCommands: boolean;
 }
 
 export interface UpdateState {

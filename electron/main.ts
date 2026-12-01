@@ -34,6 +34,7 @@ function readSettings(): Settings {
     notifications: getSetting("notifications") !== "0",
     launchAtLogin: getSetting("launchAtLogin") === "1",
     minimizeToTray: getSetting("minimizeToTray") !== "0",
+    claudeCommands: getSetting("claudeCommands") !== "0",
   };
 }
 
@@ -41,6 +42,7 @@ function writeSettings(patch: Partial<Settings>): Settings {
   if (patch.theme) setSetting("theme", patch.theme);
   if (patch.refreshHours != null) setSetting("refreshHours", String(Math.max(1, patch.refreshHours)));
   if (patch.notifications != null) setSetting("notifications", patch.notifications ? "1" : "0");
+  if (patch.claudeCommands != null) setSetting("claudeCommands", patch.claudeCommands ? "1" : "0");
   if (patch.minimizeToTray != null) setSetting("minimizeToTray", patch.minimizeToTray ? "1" : "0");
   if (patch.launchAtLogin != null) {
     setSetting("launchAtLogin", patch.launchAtLogin ? "1" : "0");
@@ -496,6 +498,13 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
       await wait(4000);
       await shot("full-attach");
       out.attachChat = assistant.messages(c.id);
+      const c2 = assistant.createChat(null, null);
+      assistant.send(c2.id, "зроби превʼю з 3 BALLS", "chat");
+      await wait(500);
+      send("navigate", "dashboard"); await wait(500); send("navigate", "assistant");
+      await wait(4000);
+      await shot("full-thumb-chat");
+      out.thumbChat = assistant.messages(c2.id);
     }
     await go("projects", 3000);
     await js(`document.querySelector('[data-test=reload-project]').click()`);

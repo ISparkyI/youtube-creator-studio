@@ -251,6 +251,7 @@ function Message({ m }: { m: ChatMessage }) {
     <div className="msg assistant">
       {m.tools.length > 0 && <Tools tools={m.tools} />}
       {m.text && <Markdown text={m.text} />}
+      {m.text && <OutputImages text={m.text} />}
       {m.error && <div className="error-box">{m.error}</div>}
       {m.text && (
         <button className="btn ghost small copy-btn" onClick={() => navigator.clipboard.writeText(m.text)}><Icon name="copy" size={13} /> Копіювати</button>
@@ -318,6 +319,32 @@ function AttachChip({ path, name, onRemove }: { path: string; name?: string; onR
       {src ? <img src={src} alt="" /> : <Icon name={/\.(mp4|mov|mkv|webm)$/i.test(path) ? "video" : "text"} size={14} />}
       {!src && <span className="ellipsis">{label.replace(/^[a-z0-9]+-/, "")}</span>}
       {onRemove && <button className="x" onClick={(e) => { e.stopPropagation(); onRemove(); }}><Icon name="x" size={12} /></button>}
+    </div>
+  );
+}
+
+/** Images Claude made (absolute paths in its answer) shown right in the chat. */
+function OutputImages({ text }: { text: string }) {
+  const paths = useMemo(() => {
+    const rx = /(?:[A-Za-z]:[\\/]|\/)[^\s`"'<>|*?]+?\.(?:png|jpe?g)/gi;
+    return [...new Set(text.match(rx) || [])].slice(0, 6);
+  }, [text]);
+  const [imgs, setImgs] = useState<{ path: string; src: string }[]>([]);
+  useEffect(() => {
+    Promise.all(paths.map(async (p) => ({ path: p, src: (await api.readImage(p)) || "" }))).then((l) => setImgs(l.filter((x) => x.src)));
+  }, [paths.join("|")]);
+  if (!imgs.length) return null;
+  return (
+    <div className="out-images">
+      {imgs.map((i) => (
+        <div key={i.path} className="out-image">
+          <img src={i.src} alt="" onClick={() => api.openPath(i.path)} title="Відкрити" />
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn small ghost" onClick={() => api.showInFolder(i.path)}><Icon name="folder" size={13} /> Папка</button>
+            <button className="btn small ghost" onClick={() => api.openPath(i.path)}><Icon name="external" size={13} /> Відкрити</button>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -67,7 +67,12 @@ export function buildContext(channelId: string | null, projectId: string | null)
   const recs = rec.listRecordings().slice(0, 6);
   if (recs.length) {
     out.push("## Останні записи");
-    for (const r of recs) out.push(`- ${new Date(r.createdAt).toLocaleString("uk-UA")} · ${r.projectName} · ${r.state} · ${Math.round(r.durationSec / 60)} хв${r.meta ? " · " + r.meta.title : ""}`);
+    for (const r of recs) {
+      out.push(`- ${new Date(r.createdAt).toLocaleString("uk-UA")} · ${r.projectName} · ${r.state} · ${Math.round(r.durationSec / 60)} хв${r.meta ? " · " + r.meta.title : ""}`);
+      out.push(`  папка: ${r.folder}${r.thumbnail ? ` · превʼю: ${r.thumbnail}` : ""}`);
+      const frames = r.chapters.flatMap((c) => [c.startFrame, c.endFrame].filter(Boolean).map((f) => `${c.id}: ${f}`));
+      if (frames.length) out.push(`  кадри (початок/фініш кожної частини, PNG без тексту): ${frames.slice(0, 12).join("; ")}${frames.length > 12 ? " …" : ""}`);
+    }
   }
   if (projectId) {
     const p = unity.getProject(projectId);
@@ -176,12 +181,11 @@ export function send(chatId: string, text: string, mode: ChatMode, files: string
   let answer = "";
   const tools: string[] = [];
   try {
-    const h = claude.runClaude({
+    const h = claude.runClaudeSmart({
       prompt, cwd, sessionId: c.session_id,
       addDirs: mode === "project" && project ? [project.path] : [],
-      permission: "acceptEdits",
+      ...claude.workMode(),
       allowedTools: ["WebSearch", "WebFetch"],
-      disallowedTools: ["Bash"],
     }, (event) => {
       if (event.kind === "text") answer += event.text;
       if (event.kind === "tool") tools.push(event.label);

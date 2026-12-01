@@ -389,3 +389,7 @@ tr.clickable:hover td { background: var(--panel-2); }
 .attach-chip.img { padding: 0; width: 84px; height: 64px; overflow: hidden; }
 .attach-chip.img img { width: 100%; height: 100%; object-fit: cover; }
 .attach-chip .x { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+
+.out-images { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 8px; }
+.out-image { display: flex; flex-direction: column; gap: 4px; }
+.out-image img { max-width: 480px; width: 100%; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; background: #000; }

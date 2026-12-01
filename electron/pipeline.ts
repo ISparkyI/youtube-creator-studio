@@ -54,7 +54,7 @@ const SIM_INSTRUCTIONS = `# Як додавати симуляції в цей �
   за 20–60 секунд і бути «задоволювальною» (заповнення, ланцюгові реакції, ріст).
 - Звуки — тільки через SimAudio (у ньому вже є ліміти частоти), фізика — через SimWorld (W).
 - Код має компілюватися в Unity 6 (C# 9). Не змінюй Library/, ProjectSettings/, сцени та .meta файли.
-- Не запускай команди в терміналі. Коли закінчиш — коротко перелічи, що додав.
+- Не запускай Unity і не видаляй файли. Коли закінчиш — коротко перелічи, що додав.
 `;
 
 const FILM_INSTRUCTIONS = `# Правила для цього проєкту
@@ -63,7 +63,7 @@ const FILM_INSTRUCTIONS = `# Правила для цього проєкту
   відкриває сцену і виставляє налаштування — його не чіпай без потреби.
 - Змінюй тільки те, про що просить завдання. Код має компілюватися в Unity 6 (C# 9).
 - Не змінюй Library/, ProjectSettings/, .meta файли; сцени — лише якщо завдання прямо цього вимагає.
-- Не запускай команди в терміналі. Коли закінчиш — коротко перелічи, що змінив.
+- Не запускай Unity і не видаляй файли. Коли закінчиш — коротко перелічи, що змінив.
 `;
 
 function instructionsFile(projectId: string): string {
@@ -187,8 +187,8 @@ function manifestTime(p: UnityProject): number {
 
 async function runClaudeStep(id: PipelineStepId, prompt: string, p: UnityProject, memKey: string): Promise<string> {
   const mem = claude.prepareMemory(memKey, buildContext(current!.config.channelId, p.id));
-  const h = claude.runClaude({
-    prompt, cwd: p.path, addDirs: [mem], permission: "acceptEdits", disallowedTools: ["Bash"], allowedTools: ["WebSearch", "WebFetch"],
+  const h = claude.runClaudeSmart({
+    prompt, cwd: p.path, addDirs: [mem], ...claude.workMode(), allowedTools: ["WebSearch", "WebFetch"],
   }, (e) => {
     const s = step(id);
     if (e.kind === "tool") { log(id, e.label); s.progress = Math.min(0.95, s.progress + 0.02); publish(); }

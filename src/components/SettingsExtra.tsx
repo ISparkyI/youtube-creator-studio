@@ -111,6 +111,7 @@ export function ClaudeSettings() {
           <button className="btn small ghost" onClick={async () => setInfo(await api.chooseClaude())}>Вказати файл…</button>
         </div>
       </div>
+      <CommandsToggle />
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
           <div>Ліміти з термінального Claude Code</div>
@@ -122,6 +123,21 @@ export function ClaudeSettings() {
         }} />
       </div>
       {msg && <div className="error-box">{msg}</div>}
+    </div>
+  );
+}
+
+function CommandsToggle() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { api.getSettings().then((s) => setOn(s.claudeCommands)); }, []);
+  if (on == null) return null;
+  return (
+    <div className="row" style={{ justifyContent: "space-between" }}>
+      <div>
+        <div>Claude може запускати команди</div>
+        <div className="sub">Авто-режим Claude Code: Claude сам запускає PowerShell, Python тощо (наприклад, щоб зробити картинку превʼю), а окремий запобіжник перевіряє кожну дію й блокує незворотні чи руйнівні. Вимкни — і Claude лише читатиме та редагуватиме файли.</div>
+      </div>
+      <button className={"toggle" + (on ? " on" : "")} onClick={async () => { const s = await api.setSettings({ claudeCommands: !on }); setOn(s.claudeCommands); }} />
     </div>
   );
 }

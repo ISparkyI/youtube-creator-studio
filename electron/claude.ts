@@ -142,7 +142,7 @@ export interface RunOptions {
   sessionId?: string | null;
   addDirs?: string[];
   /** "chat": answers + edits only inside cwd/addDirs; "build": the same plus no turn limit */
-  permission: "acceptEdits" | "plan" | "default";
+  permission: "acceptEdits" | "plan" | "default" | "auto";
   allowedTools?: string[];
   disallowedTools?: string[];
   model?: string;
@@ -169,7 +169,8 @@ export interface RunResult {
 
 const running = new Map<string, RunHandle>();
 
-export function cancelRun(id: string): void { running.get(id)?.cancel(); }
+const smart = new Map<string, RunHandle>();
+export function cancelRun(id: string): void { (smart.get(id) || running.get(id))?.cancel(); }
 
 /** Short human label for a tool call: "Edit Assets/…/VolcanoSim.cs" */
 function toolLabel(name: string, input: any): string {
@@ -295,6 +296,39 @@ export function runClaude(opts: RunOptions, onEvent: (e: ClaudeRunEvent) => void
   return handle;
 }
 
+/** Claude may run commands: auto mode (classifier-checked). Otherwise edits only, no shell. */
+export function commandsAllowed(): boolean { return getSetting("claudeCommands") !== "0"; }
+
+/** Tool/permission flags for a run that should be able to work freely but safely. */
+export function workMode(): Pick<RunOptions, "permission" | "disallowedTools"> {
+  return commandsAllowed() ? { permission: "auto", disallowedTools: [] } : { permission: "acceptEdits", disallowedTools: ["Bash"] };
+}
+
+const AUTO_UNAVAILABLE = /auto mode|auto-mode|permission.mode.*auto|invalid.*permission/i;
+
+/** Like runClaude, but if auto mode is unavailable for this account, runs again without commands. */
+export function runClaudeSmart(opts: RunOptions, onEvent: (e: ClaudeRunEvent) => void): RunHandle {
+  let gotOutput = false;
+  const wrapped = (e: ClaudeRunEvent) => {
+    if (e.kind === "text" || e.kind === "tool") gotOutput = true;
+    // swallow the first "done" when we are going to retry
+    if (e.kind === "done" && !e.ok && opts.permission === "auto" && !gotOutput && AUTO_UNAVAILABLE.test(e.error)) return;
+    onEvent(e);
+  };
+  const first = runClaude(opts, wrapped);
+  let current: RunHandle = first;
+  const done = first.done.then(async (r) => {
+    if (r.ok || opts.permission !== "auto" || gotOutput || !AUTO_UNAVAILABLE.test(r.error)) return r;
+    setSetting("claudeCommands", "0"); // remember: this account has no auto mode
+    current = runClaude({ ...opts, permission: "acceptEdits", disallowedTools: [...(opts.disallowedTools || []), "Bash"] }, onEvent);
+    return current.done;
+  });
+  const h: RunHandle = { id: first.id, proc: first.proc, done, cancel: () => current.cancel() };
+  smart.set(h.id, h);
+  void done.finally(() => smart.delete(h.id));
+  return h;
+}
+
 // ------------------------------------------------------------------ status-line capture (optional)
 
 const CLAUDE_SETTINGS = () => path.join(os.homedir(), ".claude", "settings.json");
@@ -417,6 +451,10 @@ export function prepareMemory(key: string, context: string, extraInstructions = 
 - Актуальна статистика каналу, календар і останні записи — у context.md (програма оновлює його сама,
   не редагуй).
 - Назви, описи й теги для YouTube пиши англійською, якщо памʼять каналу не каже інакше.
+- Якщо треба зробити картинку (превʼю, колаж), зроби готовий файл PNG/JPG 1280×720 (наприклад через PowerShell
+  System.Drawing або Python, якщо він є) у папці outputs/ і напиши ПОВНИЙ шлях до файлу (з диском, напр.
+  C:\\Users\\…\\outputs\\thumb.png) — програма покаже картинку прямо в чаті.
+  Кадри з записів лежать у папках записів (див. context.md).
 ${extraInstructions ? "\n" + extraInstructions + "\n" : ""}
 @memory.md
 @context.md

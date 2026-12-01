@@ -158,7 +158,9 @@ function PatternEditor({ value, channels, onClose }: { value: Pattern; channels:
   const set = (patch: Partial<Pattern>) => setP({ ...p, ...patch });
   const toggleDay = (d: number) => set({ weekdays: p.weekdays.includes(d) ? p.weekdays.filter((x) => x !== d) : [...p.weekdays, d] });
   const addTime = () => { if (time && !p.times.includes(time)) set({ times: [...p.times, time].sort() }); };
-  const save = async () => { await api.savePattern(p); onClose(); };
+  // a time typed in the field but not added with the button still counts when the list is empty
+  const effectiveTimes = p.times.length ? p.times : time ? [time] : [];
+  const save = async () => { await api.savePattern({ ...p, times: effectiveTimes }); onClose(); };
   const remove = async () => { if (confirm("Видалити патерн?")) { await api.deletePattern(p.id); onClose(); } };
 
   return (
@@ -214,6 +216,7 @@ function PatternEditor({ value, channels, onClose }: { value: Pattern; channels:
             <input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} style={{ width: 120 }} />
             <button className="btn small" onClick={addTime}><Icon name="plus" size={14} /> Додати час</button>
           </div>
+          {!p.times.length && time && <div className="faint" style={{ fontSize: 12 }}>Збережеться з часом {time}. Ще один час — кнопкою «Додати час».</div>}
         </label>
         <div className="row">
           <label className="field" style={{ flex: 1 }}>Починаючи з<input className="input" type="date" value={p.startDate} onChange={(e) => set({ startDate: e.target.value })} /></label>
@@ -229,7 +232,8 @@ function PatternEditor({ value, channels, onClose }: { value: Pattern; channels:
           {value.name && <button className="btn ghost" onClick={remove}><Icon name="trash" /> Видалити</button>}
           <div style={{ flex: 1 }} />
           <button className="btn" onClick={onClose}>Скасувати</button>
-          <button className="btn primary" onClick={save} disabled={!p.name.trim() || (!p.everyDays && !p.weekdays.length) || !p.times.length}>Зберегти</button>
+          <button className="btn primary" onClick={save} disabled={!p.name.trim() || (!p.everyDays && !p.weekdays.length) || !effectiveTimes.length}
+                  title={!p.name.trim() ? "Впиши назву" : !p.everyDays && !p.weekdays.length ? "Вибери хоча б один день тижня" : !effectiveTimes.length ? "Додай час" : ""}>Зберегти</button>
         </div>
       </div>
     </div>

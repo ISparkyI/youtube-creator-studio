@@ -22,6 +22,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run release
+      # Build without publishing, then publish in one step: electron-builder's own uploader can
+      # race and split the files across two releases with the same tag.
+      - run: npm run dist
+      - name: Publish release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          # Remove any earlier (or duplicated) release of this version so the new one is the only one.
+          while gh release view "$V" >/dev/null 2>&1; do gh release delete "$V" --yes --cleanup-tag; done
+          gh release create "$V" release/*.exe release/*.exe.blockmap release/latest.yml \
+            --title "Creator Studio $V" --notes "Windows installer: download the .exe below and run it." \
+            --target "$GITHUB_SHA"

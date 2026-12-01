@@ -101,11 +101,23 @@ export interface AppInfo {
 
 // ------------------------------------------------------------------ Unity projects & recording
 
+export interface ItemOption {
+  key: string;
+  label: string;
+  type: "int" | "bool" | "text";
+  value: string;          // default
+  min: number;
+  max: number;
+}
+
 export interface UnityItem {
   id: string;
   number: number;
   title: string;
   maxDuration: number;
+  /** the project's own guess of the length (seconds), used before the first recording */
+  expected: number | null;
+  options: ItemOption[];
   /** average real length (seconds) measured in earlier recordings, null if never recorded */
   avgDuration: number | null;
 }
@@ -118,6 +130,8 @@ export interface RecordSettings {
   bitrateMbps: number;    // 0 = encoder "High" preset
   audio: boolean;
   outputDir: string;
+  /** per item: option key -> value */
+  options: Record<string, Record<string, string>>;
 }
 
 export interface UnityProject {
@@ -130,6 +144,8 @@ export interface UnityProject {
   /** the Creator Studio bridge script answered (manifest present) */
   bridge: boolean;
   unityOpen: boolean;
+  /** compilation: several items in one video (simulations); single: one item (a film) per video */
+  mode: "compilation" | "single";
   items: UnityItem[];
   defaultOrder: string[];
   settings: RecordSettings;
@@ -153,6 +169,15 @@ export interface Chapter {
 
 export interface VideoMeta { title: string; description: string; tags: string[] }
 
+/** What the project suggests for the thumbnail and the title (written by its bridge). */
+export interface RecordingHints {
+  layout: "split" | "single";
+  left: string;
+  right: string;
+  titles: string[];
+  tags: string[];
+}
+
 export type RecordingState = "running" | "done" | "error" | "cancelled";
 
 export interface Recording {
@@ -171,6 +196,7 @@ export interface Recording {
   meta: VideoMeta | null;
   slotId: string | null;
   settings: RecordSettings;
+  hints: RecordingHints | null;
 }
 
 export type JobStage = "launching" | "waiting" | "preparing" | "recording" | "finalizing" | "done" | "error" | "cancelled";
@@ -238,6 +264,7 @@ export interface Api {
   saveThumbnail(recordingId: string, dataUrl: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   saveMeta(recordingId: string, meta: VideoMeta): Promise<void>;
   attachSlot(recordingId: string, slotId: string | null): Promise<void>;
-  getMetaTemplate(): Promise<string>;
-  setMetaTemplate(t: string): Promise<void>;
+  /** the description template saved for this project (null = not customised) */
+  getMetaTemplate(projectId: string): Promise<string | null>;
+  setMetaTemplate(projectId: string, t: string): Promise<void>;
 }

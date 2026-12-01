@@ -13,6 +13,10 @@ Desktop studio for YouTube creators (Windows).
 
 Coming next: AI production pipeline with Claude (stage 3), YouTube Analytics dashboards (stage 4).
 
+Two kinds of projects: **compilation** (several items in one video, e.g. simulations) and **single**
+(one film per video with its own options, e.g. Sprunki). The bridge declares it in the manifest (`mode`),
+together with item `options` (int / bool / text), `expected` length, and thumbnail/title `hints`.
+
 ### Unity bridge protocol (`<project>/Library/CreatorStudio/`)
 `manifest.json` (bridge → app: items), `job.json` (app → bridge: what/how to record), `status.json`
 (bridge → app: progress, chapters, frames), `cancel` (app → bridge).

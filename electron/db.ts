@@ -59,6 +59,10 @@ function migrate(): void {
       project_id TEXT, item TEXT, seconds REAL, samples INTEGER, PRIMARY KEY (project_id, item)
     );
   `);
+  // columns added in later versions
+  for (const sql of ["ALTER TABLE recordings ADD COLUMN hints TEXT"]) {
+    try { db.run(sql); } catch { /* already there */ }
+  }
   save();
 }
 

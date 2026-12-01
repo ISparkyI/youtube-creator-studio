@@ -55,8 +55,8 @@ const api: Api & { onNavigate(cb: (page: string) => void): () => void; getUpdate
   saveThumbnail: (id, d) => ipcRenderer.invoke("recordings:thumbnail", id, d),
   saveMeta: (id, m) => ipcRenderer.invoke("recordings:meta", id, m),
   attachSlot: (id, s) => ipcRenderer.invoke("recordings:slot", id, s),
-  getMetaTemplate: () => ipcRenderer.invoke("meta:template:get"),
-  setMetaTemplate: (t) => ipcRenderer.invoke("meta:template:set", t),
+  getMetaTemplate: (pid) => ipcRenderer.invoke("meta:template:get", pid),
+  setMetaTemplate: (pid, t) => ipcRenderer.invoke("meta:template:set", pid, t),
 };
 
 contextBridge.exposeInMainWorld("api", api);

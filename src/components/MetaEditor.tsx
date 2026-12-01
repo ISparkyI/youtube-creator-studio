@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import Icon from "./Icon";
-import { buildMeta, DEFAULT_META_TEMPLATE, titleOptions } from "../../shared/meta";
+import { buildMeta, defaultTemplate, titleOptions } from "../../shared/meta";
 import type { Recording, VideoMeta } from "../../shared/types";
 
 function CopyBtn({ text }: { text: string }) {
@@ -18,12 +18,14 @@ export default function MetaEditor({ rec, onClose }: { rec: Recording; onClose: 
   const [meta, setMeta] = useState<VideoMeta | null>(rec.meta);
   const [showTpl, setShowTpl] = useState(false);
   const [saved, setSaved] = useState(false);
-  const titles = titleOptions(rec.chapters);
+  const titles = titleOptions(rec.chapters, rec.hints);
+  const build = (t: string) => buildMeta(rec.chapters, t, rec.hints);
 
   useEffect(() => {
-    api.getMetaTemplate().then((t) => {
+    api.getMetaTemplate(rec.projectId).then((saved) => {
+      const t = saved ?? defaultTemplate(rec.hints);
       setTemplate(t);
-      if (!rec.meta) setMeta(buildMeta(rec.chapters, t));
+      if (!rec.meta) setMeta(build(t));
     });
   }, []);
 
@@ -55,7 +57,7 @@ export default function MetaEditor({ rec, onClose }: { rec: Recording; onClose: 
           <div className="row mt" style={{ justifyContent: "space-between" }}>
             <span className="muted">Опис (таймкоди вже з запису)</span>
             <div className="row">
-              <button className="btn small ghost" onClick={() => set({ description: buildMeta(rec.chapters, template).description })}><Icon name="refresh" size={14} /> З шаблону</button>
+              <button className="btn small ghost" onClick={() => set({ description: build(template).description })}><Icon name="refresh" size={14} /> З шаблону</button>
               <CopyBtn text={meta.description} />
             </div>
           </div>
@@ -69,17 +71,17 @@ export default function MetaEditor({ rec, onClose }: { rec: Recording; onClose: 
                     onChange={(e) => set({ tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} />
 
           <button className="btn ghost small" style={{ alignSelf: "flex-start" }} onClick={() => setShowTpl(!showTpl)}>
-            <Icon name={showTpl ? "up" : "down"} size={14} /> Шаблон опису для майбутніх відео
+            <Icon name={showTpl ? "up" : "down"} size={14} /> Шаблон опису для цього проєкту
           </button>
           {showTpl && (
             <div className="col tpl-box">
-              <div className="sub muted">Підстановки: <code>{"{count}"}</code> кількість симуляцій, <code>{"{chapters}"}</code> таймкоди, <code>{"{hero}"}</code> перша симуляція, <code>{"{heroCount}"}</code> її число.</div>
+              <div className="sub muted">Підстановки: <code>{"{title}"}</code> назва, <code>{"{chapters}"}</code> таймкоди, <code>{"{count}"}</code> кількість частин, <code>{"{hero}"}</code> перша частина, <code>{"{heroCount}"}</code> її число. Шаблон свій для кожного проєкту.</div>
               <textarea className="input mono" rows={9} value={template} onChange={(e) => setTemplate(e.target.value)} />
               <div className="row">
-                <button className="btn small" onClick={async () => { await api.setMetaTemplate(template); set({ description: buildMeta(rec.chapters, template).description }); }}>
+                <button className="btn small" onClick={async () => { await api.setMetaTemplate(rec.projectId, template); set({ description: build(template).description }); }}>
                   <Icon name="check" size={14} /> Зберегти шаблон
                 </button>
-                <button className="btn small ghost" onClick={() => setTemplate(DEFAULT_META_TEMPLATE)}>Стандартний</button>
+                <button className="btn small ghost" onClick={() => setTemplate(defaultTemplate(rec.hints))}>Стандартний</button>
               </div>
             </div>
           )}

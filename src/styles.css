@@ -272,3 +272,12 @@ code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; backg
 .thumb-canvas { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #000; border: 1px solid var(--line); }
 .tpl-box { background: var(--panel-2); border-radius: var(--radius-sm); padding: 12px; }
 @media (max-width: 1200px) { .rec-layout { grid-template-columns: 1fr; } .thumb-editor { grid-template-columns: 1fr; } }
+
+.item-row.film { cursor: pointer; }
+.item-row.film.on { background: var(--accent-soft); }
+.item-row input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.film-options { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.film-options.disabled { opacity: .6; pointer-events: none; }
+.opt-row { justify-content: space-between; }
+.opt-label { font-size: 13px; }
+.opt-input { width: 180px; padding: 7px 10px; }

@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawn, ChildProcess } from "node:child_process";
 import { all, get, getSetting, run, setSetting } from "./db";
 import * as unity from "./unity";
-import type { Chapter, JobProgress, Recording, RecordingState, RecordSettings, UnityProject, VideoMeta } from "../shared/types";
+import type { Chapter, JobProgress, Recording, RecordingHints, RecordingState, RecordSettings, UnityProject, VideoMeta } from "../shared/types";
 
 interface BridgeStatus {
   id: string;
@@ -21,6 +21,7 @@ interface BridgeStatus {
   output: string;
   outputExists: boolean;
   outputBytes: number;
+  hints?: RecordingHints;
   chapters: (Omit<Chapter, "startFrame" | "endFrame"> & { startFrame: string; endFrame: string })[];
 }
 
@@ -104,8 +105,13 @@ export function start(project: UnityProject): { ok: boolean; error?: string } {
     const dir = unity.bridgeDir(project.path);
     fs.mkdirSync(dir, { recursive: true });
     for (const f of ["status.json", "cancel"]) fs.rmSync(path.join(dir, f), { force: true });
+    const options: { key: string; value: string }[] = [];
+    for (const itemId of order) {
+      const item = project.items.find((i) => i.id === itemId)!;
+      for (const o of item.options) options.push({ key: o.key, value: unity.optionValue(s, item, o.key) ?? o.value });
+    }
     const job = {
-      id, items: order, output: path.join(folder, "video"),
+      id, items: order, options, output: path.join(folder, "video"),
       width: s.width, height: s.height, fps: s.fps, bitrateMbps: s.bitrateMbps, audio: s.audio,
       frames: true, framesDir, autoExit: !open, seed: 0,
     };
@@ -189,7 +195,7 @@ function progressFor(a: Active): JobProgress {
   const st = a.last;
   const now = Date.now();
   const byId = new Map(a.project.items.map((i) => [i.id, i]));
-  const est = a.order.map((id) => unity.estimateSeconds(byId.get(id)));
+  const est = a.order.map((id) => unity.estimateSeconds(byId.get(id), a.project.settings));
   const chapters = st?.chapters || [];
   const videoSec = st?.videoTime || 0;
 
@@ -202,6 +208,8 @@ function progressFor(a: Active): JobProgress {
     stage = st.state === "recording" ? "recording" : st.state === "finalizing" ? "finalizing" : "preparing";
     message = stage === "recording" ? "Записую" : stage === "finalizing" ? "Зберігаю відео…" : "Готую сцену…";
   }
+
+  if (a.project.mode === "single") return singleProgress(a, stage, message, est[0], chapters, videoSec);
 
   const items = a.order.map((id, i) => {
     const ch = chapters[i];
@@ -245,6 +253,32 @@ function progressFor(a: Active): JobProgress {
   };
 }
 
+/** One film per video: progress by time against the expected length, chapters (rounds) as the list. */
+function singleProgress(a: Active, stage: JobProgress["stage"], message: string, est: number,
+  chapters: BridgeStatus["chapters"], videoSec: number): JobProgress {
+  const st = a.last;
+  const now = Date.now();
+  const items = chapters.map((c, i) => {
+    const last = i === chapters.length - 1;
+    const end = c.end >= 0 ? c.end : last ? videoSec : chapters[i + 1].start;
+    return { id: c.title || c.id, title: c.title || c.id, state: (last && stage === "recording" ? "active" : "done") as "active" | "done", seconds: Math.max(0, end - c.start), progress: last ? 0.5 : 1 };
+  });
+  const wall = st?.wallTime || 0;
+  const speed = wall > 4 && videoSec > 2 ? Math.max(0.05, videoSec / wall) : 1;
+  const expect = Math.max(est, videoSec + 20);       // running long: always "a little more"
+  const remaining = Math.max(0, expect - videoSec);
+  const launchLeft = stage === "launching"
+    ? Math.max(5, Number(getSetting("unityLaunchSec") || 60) - (now - a.started) / 1000)
+    : stage === "waiting" || stage === "preparing" ? 5 : 0;
+  return {
+    recordingId: a.recordingId, projectId: a.project.id, stage, message,
+    index: Math.max(0, chapters.length - 1), total: Math.max(1, chapters.length), items,
+    overall: stage === "finalizing" ? 0.995 : Math.min(0.99, videoSec / expect),
+    etaSec: Math.round(stage === "finalizing" ? 3 : launchLeft + remaining / speed + 3),
+    elapsedSec: Math.round((now - a.started) / 1000), videoSec, speed,
+  };
+}
+
 function publish(p: JobProgress | null): void {
   lastProgress = p;
   emit(p);
@@ -266,13 +300,19 @@ function finish(state: RecordingState, error: string, st: BridgeStatus | null): 
   try { videoBytes = fs.statSync(video).size; } catch { /* missing */ }
   const duration = st?.videoTime || 0;
   if (state === "done") {
-    chapters.forEach((c, i) => {
-      const end = c.end >= 0 ? c.end : chapters[i + 1]?.start ?? duration;
-      unity.recordDuration(a.project.id, c.id, end - c.start);
-    });
+    if (a.project.mode === "single") {
+      const item = a.project.items.find((i) => i.id === a.order[0]);
+      const games = item ? Math.max(1, Number(unity.optionValue(a.project.settings, item, "games") || 1)) : 1;
+      unity.recordDuration(a.project.id, a.order[0], duration / games);
+    } else {
+      chapters.forEach((c, i) => {
+        const end = c.end >= 0 ? c.end : chapters[i + 1]?.start ?? duration;
+        unity.recordDuration(a.project.id, c.id, end - c.start);
+      });
+    }
   }
-  run("UPDATE recordings SET state = ?, error = ?, video = ?, video_bytes = ?, duration = ?, chapters = ? WHERE id = ?",
-    [state, error, video, videoBytes, duration, JSON.stringify(chapters), a.recordingId]);
+  run("UPDATE recordings SET state = ?, error = ?, video = ?, video_bytes = ?, duration = ?, chapters = ?, hints = ? WHERE id = ?",
+    [state, error, video, videoBytes, duration, JSON.stringify(chapters), st?.hints ? JSON.stringify(st.hints) : null, a.recordingId]);
 
   const last = progressFor({ ...a, last: st });
   publish({ ...last, stage: state === "done" ? "done" : state === "cancelled" ? "cancelled" : "error", message: error || "Готово", overall: state === "done" ? 1 : last.overall, etaSec: 0 });
@@ -289,6 +329,7 @@ function toRecording(r: any): Recording {
     error: r.error || "", folder: r.folder, video: r.video, videoBytes: r.video_bytes || 0, durationSec: r.duration || 0,
     chapters: JSON.parse(r.chapters || "[]"), thumbnail: r.thumbnail || "", meta: r.meta ? JSON.parse(r.meta) : null,
     slotId: r.slot_id || null, settings: JSON.parse(r.settings || "{}") as RecordSettings,
+    hints: r.hints ? (JSON.parse(r.hints) as RecordingHints) : null,
   };
 }
 

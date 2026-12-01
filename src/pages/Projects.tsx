@@ -16,9 +16,16 @@ const RESOLUTIONS = [
 
 const ACTIVE_STAGES = ["launching", "waiting", "preparing", "recording", "finalizing"];
 
-function estimate(i: UnityItem | undefined): number {
+function optValue(s: RecordSettings, i: UnityItem, key: string): string {
+  return s.options?.[i.id]?.[key] ?? i.options.find((o) => o.key === key)?.value ?? "";
+}
+
+function estimate(i: UnityItem | undefined, s?: RecordSettings): number {
   if (!i) return 40;
-  return i.avgDuration ?? Math.min(i.maxDuration || 45, 42) + 4;
+  const games = s ? Math.max(1, Number(optValue(s, i, "games") || 1)) : 1;
+  if (i.avgDuration) return i.avgDuration * games;
+  if (i.expected) return i.expected * games;
+  return Math.min(i.maxDuration || 45, 42) + 4;
 }
 
 function eta(sec: number | null): string {
@@ -138,7 +145,7 @@ function ProjectCard({ project: p, onChanged }: { project: UnityProject; onChang
               : <span className="chip accent">Unity.exe не знайдено</span>}
             {p.unityOpen ? <span className="chip blue"><span className="dot" style={{ background: "var(--blue)" }} /> Unity відкритий</span> : <span className="chip">Unity закритий</span>}
             {p.bridge
-              ? <span className="chip green"><Icon name="link" size={12} /> міст підключено · {p.items.length} симуляцій</span>
+              ? <span className="chip green"><Icon name="link" size={12} /> міст підключено · {p.items.length} {p.mode === "single" ? "фільмів" : "симуляцій"}</span>
               : <span className="chip amber">міст ще не відповів</span>}
           </div>
         </div>
@@ -153,7 +160,7 @@ function ProjectCard({ project: p, onChanged }: { project: UnityProject; onChang
       </div>
       {!p.bridge && (
         <div className="hint mt">
-          Програма спілкується з Unity через скрипт <code>Assets/Simulations/Editor/CreatorStudioBridge.cs</code> (уже в проєкті).
+          Програма спілкується з Unity через скрипт <code>CreatorStudioBridge.cs</code> у папці Editor проєкту.
           Він підключиться сам, щойно Unity відкриє проєкт і скомпілює скрипти. {p.unityOpen ? "Unity відкритий — зачекай кілька секунд." : "Натисни «Відкрити в Unity»."}
         </div>
       )}
@@ -168,7 +175,7 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
   const byId = useMemo(() => new Map(p.items.map((i) => [i.id, i])), [p.items]);
   const order = p.settings.order.filter((id) => byId.has(id));
   const rest = p.items.filter((i) => !order.includes(i.id)).sort((a, b) => a.number - b.number);
-  const total = order.reduce((s, id) => s + estimate(byId.get(id)), 0);
+  const total = order.reduce((s, id) => s + estimate(byId.get(id), p.settings), 0);
 
   const save = async (o: string[]) => {
     const r = await api.saveProjectSettings(p.id, { ...p.settings, order: o });
@@ -183,8 +190,9 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
   };
 
   if (!p.bridge) {
-    return <div className="card"><h3>Симуляції у відео</h3><div className="muted">Зʼявляться, коли міст Unity підключиться.</div></div>;
+    return <div className="card"><h3>Що записувати</h3><div className="muted">Зʼявиться, коли міст Unity підключиться.</div></div>;
   }
+  if (p.mode === "single") return <FilmPicker project={p} disabled={disabled} onSaved={onSaved} />;
 
   return (
     <div className="card">
@@ -206,7 +214,7 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
                 <b>{humanize(it.id)}</b>{i === 0 && <span className="chip accent tiny">превʼю</span>}
                 <div className="faint ellipsis">{it.title}</div>
               </div>
-              <span className="faint" title={it.avgDuration ? "середня тривалість у минулих записах" : "оцінка"}>{it.avgDuration ? "" : "~"}{duration(Math.round(estimate(it)))}</span>
+              <span className="faint" title={it.avgDuration ? "середня тривалість у минулих записах" : "оцінка"}>{it.avgDuration ? "" : "~"}{duration(Math.round(estimate(it, p.settings)))}</span>
               <button className="btn ghost icon-btn mini" disabled={disabled || i === 0} onClick={() => move(i, -1)}><Icon name="up" size={15} /></button>
               <button className="btn ghost icon-btn mini" disabled={disabled || i === order.length - 1} onClick={() => move(i, 1)}><Icon name="down" size={15} /></button>
             </div>
@@ -217,11 +225,65 @@ function ItemsCard({ project: p, disabled, onSaved }: { project: UnityProject; d
             <input type="checkbox" checked={false} onChange={() => save([...order, it.id])} disabled={disabled} />
             <span className="item-n">·</span>
             <div className="item-title"><b>{humanize(it.id)}</b><div className="faint ellipsis">{it.title}</div></div>
-            <span className="faint">~{duration(Math.round(estimate(it)))}</span>
+            <span className="faint">~{duration(Math.round(estimate(it, p.settings)))}</span>
             <span style={{ width: 64 }} />
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Projects that make one film per video: pick the film and set its options. */
+function FilmPicker({ project: p, disabled, onSaved }: { project: UnityProject; disabled: boolean; onSaved: (p: UnityProject) => void }) {
+  const selected = p.items.find((i) => i.id === p.settings.order[0]) || p.items[0];
+  const save = async (patch: Partial<RecordSettings>) => {
+    const r = await api.saveProjectSettings(p.id, { ...p.settings, ...patch });
+    if (r) onSaved(r);
+  };
+  const setOpt = (key: string, value: string) => {
+    const cur = p.settings.options?.[selected.id] || {};
+    save({ options: { ...(p.settings.options || {}), [selected.id]: { ...cur, [key]: value } } });
+  };
+  return (
+    <div className="card">
+      <div className="row mb">
+        <h3 style={{ margin: 0 }}>Що записувати</h3>
+        {selected && <span className="chip">~{duration(Math.round(estimate(selected, p.settings)))}</span>}
+      </div>
+      <div className={"item-list" + (disabled ? " disabled" : "")}>
+        {p.items.map((it) => (
+          <label key={it.id} className={"item-row film" + (it.id === selected?.id ? " on" : "")}>
+            <input type="radio" name={"film-" + p.id} checked={it.id === selected?.id} onChange={() => save({ order: [it.id] })} disabled={disabled} />
+            <div className="item-title">
+              <b>{humanize(it.id)}</b>
+              <div className="faint ellipsis">{it.title}</div>
+            </div>
+            <span className="faint">{it.avgDuration ? "" : "~"}{duration(Math.round(estimate(it, p.settings)))}</span>
+          </label>
+        ))}
+      </div>
+      {selected && selected.options.length > 0 && (
+        <div className={"film-options" + (disabled ? " disabled" : "")}>
+          <div className="muted" style={{ fontSize: 12.5, marginBottom: 6 }}>Налаштування «{humanize(selected.id)}»</div>
+          {selected.options.map((o) => {
+            const v = optValue(p.settings, selected, o.key);
+            return (
+              <div key={o.key} className="row opt-row">
+                <span className="opt-label">{o.label}</span>
+                {o.type === "bool" ? (
+                  <button className={"toggle" + (v === "true" ? " on" : "")} onClick={() => setOpt(o.key, v === "true" ? "false" : "true")} disabled={disabled} />
+                ) : o.type === "int" ? (
+                  <input className="input opt-input" type="number" min={o.min} max={o.max || undefined} value={v}
+                         onChange={(e) => setOpt(o.key, String(Math.max(o.min, o.max ? Math.min(o.max, Number(e.target.value) || 0) : Number(e.target.value) || 0)))} disabled={disabled} />
+                ) : (
+                  <input className="input opt-input" value={v} onChange={(e) => setOpt(o.key, e.target.value)} disabled={disabled} />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -386,7 +448,7 @@ function RecordingRow({ r, slots, patterns, onThumb, onMeta }:
       <div className="rec-thumb">{img ? <img src={img} alt="" /> : <Icon name="video" size={26} />}</div>
       <div className="col" style={{ gap: 4, minWidth: 0, flex: 1 }}>
         <div className="row" style={{ gap: 8 }}>
-          <b>{r.meta?.title || `Компіляція · ${r.chapters.length || r.settings.order?.length || 0} симуляцій`}</b>
+          <b>{r.meta?.title || (r.hints ? humanize(r.settings.order?.[0] || "Відео") : `Компіляція · ${r.chapters.length || r.settings.order?.length || 0} симуляцій`)}</b>
           {r.state === "done" && <span className="chip green tiny">готово</span>}
           {r.state === "running" && <span className="chip blue tiny">записується</span>}
           {r.state === "error" && <span className="chip accent tiny">помилка</span>}

@@ -34,9 +34,17 @@ export async function ensureFont(): Promise<void> {
 /** Draws the frame so the arena centre lands on (cx, cy) with the arena half size = half px, clipped to a rect. */
 function drawFrame(ctx: CanvasRenderingContext2D, f: Frame, clip: [number, number, number, number], cx: number, cy: number, half: number) {
   const { img, crop } = f;
-  const srcHalf = Math.max(1, (crop.half || 0.42) * img.height);
-  const scale = half / srcHalf;
   const sx = (crop.cx || 0.5) * img.width, sy = (crop.cy || 0.5) * img.height;
+  let scale: number;
+  if ((crop.half || 0) >= 0.49) {
+    // whole-frame shot (films): cover the panel, zoom on top; half/302 or half/330 is the zoom factor
+    const zoom = half / (clip[2] > 700 ? 330 : 302);
+    scale = Math.max(clip[2] / img.width, clip[3] / img.height) * zoom;
+    cx = clip[0] + clip[2] / 2;
+    cy = clip[1] + clip[3] / 2 + (cy - (clip[2] > 700 ? 420 : 418));
+  } else {
+    scale = half / Math.max(1, (crop.half || 0.42) * img.height);
+  }
   ctx.save();
   ctx.beginPath();
   ctx.rect(...clip);

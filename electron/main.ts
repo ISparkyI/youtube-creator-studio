@@ -8,7 +8,6 @@ import * as yt from "./youtube";
 import * as cal from "./calendar";
 import * as unity from "./unity";
 import * as rec from "./recorder";
-import { DEFAULT_META_TEMPLATE } from "../shared/meta";
 import type { Settings, UpdateState, Theme, RecordSettings, VideoMeta } from "../shared/types";
 
 let win: BrowserWindow | null = null;
@@ -252,8 +251,8 @@ function registerIpc(): void {
     send("data-changed", "recordings");
     send("data-changed", "calendar");
   });
-  ipcMain.handle("meta:template:get", () => getSetting("metaTemplate") || DEFAULT_META_TEMPLATE);
-  ipcMain.handle("meta:template:set", (_e, t: string) => setSetting("metaTemplate", t));
+  ipcMain.handle("meta:template:get", (_e, projectId: string) => getSetting(`metaTemplate:${projectId}`) ?? (getSetting("metaTemplate") || null));
+  ipcMain.handle("meta:template:set", (_e, projectId: string, t: string) => setSetting(`metaTemplate:${projectId}`, t));
   ipcMain.handle("file:open", (_e, p: string) => { if (p && fs.existsSync(p)) void shell.openPath(p); });
   ipcMain.handle("file:show", (_e, p: string) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
   ipcMain.handle("file:image", (_e, p: string) => {
@@ -307,6 +306,11 @@ async function e2e(dir: string, projectPath: string): Promise<void> {
   await wait(2500);
   const p = unity.addProject(projectPath);
   rec.openInUnity(p);                       // fake bridge writes its manifest
+  if (process.env.CS_E2E_OPTS) {
+    await wait(2500);
+    const cur = unity.getProject(p.id)!;
+    unity.saveSettings(p.id, { ...cur.settings, options: JSON.parse(process.env.CS_E2E_OPTS) });
+  }
   for (const theme of ["dark", "light"] as const) {
     writeSettings({ theme });
     win?.reload();

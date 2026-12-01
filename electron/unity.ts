@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { all, get, run } from "./db";
-import type { RecordSettings, UnityItem, UnityProject } from "../shared/types";
+import type { ItemOption, RecordSettings, UnityItem, UnityProject } from "../shared/types";
 
 export function bridgeDir(projectPath: string): string {
   return path.join(projectPath, "Library", "CreatorStudio");
@@ -72,7 +72,8 @@ interface Manifest {
   protocol: number;
   project: string;
   unityVersion: string;
-  items: { id: string; number: number; title: string; maxDuration: number }[];
+  mode?: string;
+  items: { id: string; number: number; title: string; maxDuration: number; expected?: number; options?: ItemOption[] }[];
   defaultOrder: string[];
 }
 
@@ -90,6 +91,7 @@ function defaultSettings(order: string[]): RecordSettings {
     bitrateMbps: 40,
     audio: true,
     outputDir: path.join(app.getPath("videos"), "Creator Studio"),
+    options: {},
   };
 }
 
@@ -101,18 +103,22 @@ function toProject(r: any): UnityProject {
   const durations = new Map(all<any>("SELECT item, seconds FROM item_durations WHERE project_id = ?", [r.id]).map((d) => [d.item, d.seconds as number]));
   const items: UnityItem[] = (manifest?.items || []).map((i) => ({
     id: i.id, number: i.number, title: i.title, maxDuration: i.maxDuration, avgDuration: durations.get(i.id) ?? null,
+    expected: i.expected && i.expected > 0 ? i.expected : null, options: Array.isArray(i.options) ? i.options : [],
   }));
+  const mode: UnityProject["mode"] = manifest?.mode === "single" ? "single" : "compilation";
   const defaultOrder = manifest?.defaultOrder?.length ? manifest.defaultOrder : items.map((i) => i.id);
   const stored = r.settings ? (JSON.parse(r.settings) as Partial<RecordSettings>) : {};
   const settings: RecordSettings = { ...defaultSettings(defaultOrder), ...stored };
   if (!stored.order || !stored.order.length) settings.order = defaultOrder;
   // drop items the project no longer has
   if (items.length) settings.order = settings.order.filter((id) => items.some((i) => i.id === id));
+  if (!settings.options) settings.options = {};
+  if (mode === "single") settings.order = settings.order.length ? settings.order.slice(0, 1) : items.slice(0, 1).map((i) => i.id);
   return {
     id: r.id, path: r.path, name: r.name, unityVersion: version,
     editorPath, editorFound: !!editorPath && fs.existsSync(editorPath),
     bridge: !!manifest, unityOpen: isUnityOpen(r.path),
-    items, defaultOrder, settings, addedAt: r.added_at,
+    mode, items, defaultOrder, settings, addedAt: r.added_at,
   };
 }
 
@@ -160,9 +166,17 @@ export function recordDuration(projectId: string, item: string, seconds: number)
   }
 }
 
-/** Expected length of one simulation in the video, fades and the hold after finishing included. */
-export function estimateSeconds(item: UnityItem | undefined): number {
+/** Value of an item option: what the user set, else the project's default. */
+export function optionValue(settings: RecordSettings, item: UnityItem, key: string): string | undefined {
+  const o = item.options.find((x) => x.key === key);
+  return settings.options?.[item.id]?.[key] ?? o?.value;
+}
+
+/** Expected length of one item in the video (fades and holds included); "games" repeats it. */
+export function estimateSeconds(item: UnityItem | undefined, settings?: RecordSettings): number {
   if (!item) return 40;
-  if (item.avgDuration) return item.avgDuration;
+  const games = settings ? Math.max(1, Number(optionValue(settings, item, "games") || 1)) : 1;
+  if (item.avgDuration) return item.avgDuration * games;
+  if (item.expected) return item.expected * games;
   return Math.min(item.maxDuration || 45, 42) + 4;
 }

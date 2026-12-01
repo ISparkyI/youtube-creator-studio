@@ -1,10 +1,12 @@
 name: Build & release (Windows)
 
-# Every push of a tag like v0.1.0 builds the Windows installer and publishes it as a GitHub release.
-# Installed copies of the app pick the new release up automatically on their next start.
+# Bumping "version" in package.json on main builds the Windows installer and publishes it as
+# GitHub release v<version> (electron-builder creates the tag). Installed copies of the app pick
+# the new release up automatically on their next start.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["package.json", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:

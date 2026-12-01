@@ -40,7 +40,8 @@
       "perMachine": false,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Creator Studio"
+      "shortcutName": "Creator Studio",
+      "artifactName": "Creator-Studio-Setup-${version}.${ext}"
     },
     "publish": [
       {

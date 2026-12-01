@@ -1,0 +1,25 @@
+name: Build & release (Windows)
+
+# Every push of a tag like v0.1.0 builds the Windows installer and publishes it as a GitHub release.
+# Installed copies of the app pick the new release up automatically on their next start.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

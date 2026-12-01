@@ -361,7 +361,20 @@ function registerIpc(): void {
   ipcMain.handle("chats:update", (_e, id: string, patch: any) => assistant.updateChat(id, patch));
   ipcMain.handle("chats:delete", (_e, id: string) => assistant.deleteChat(id));
   ipcMain.handle("chats:messages", (_e, id: string) => assistant.messages(id));
-  ipcMain.handle("chats:send", (_e, id: string, text: string, mode: "chat" | "project") => assistant.send(id, text, mode));
+  ipcMain.handle("chats:send", (_e, id: string, text: string, mode: "chat" | "project", files?: string[]) => assistant.send(id, text, mode, files || []));
+  ipcMain.handle("files:pick", async () => {
+    const r = await dialog.showOpenDialog(win!, { title: "Файли для Claude", properties: ["openFile", "multiSelections"] });
+    return r.canceled ? [] : r.filePaths;
+  });
+  ipcMain.handle("files:temp", (_e, name: string, dataUrl: string) => {
+    const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
+    if (!m) return "";
+    const dir = path.join(app.getPath("temp"), "creator-studio-paste");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${Date.now().toString(36)}-${name.replace(/[^\w.\-]+/g, "_") || "paste.png"}`);
+    fs.writeFileSync(file, Buffer.from(m[2], "base64"));
+    return file;
+  });
   ipcMain.handle("chats:cancel", (_e, id: string) => assistant.cancel(id));
   ipcMain.handle("memory:get", (_e, key: string) => claude.readMemory(key));
   ipcMain.handle("memory:set", (_e, key: string, text: string) => claude.writeMemory(key, text));
@@ -476,6 +489,14 @@ async function e2eFull(dir: string, projectPath: string): Promise<void> {
   await wait(3500);
   await shot("full-analytics-all");
   if (process.env.CS_E2E_QUICK) {
+    {
+      const c = assistant.createChat(null, null);
+      assistant.send(c.id, "Що на скріні?", "chat", ["/home/claude/test/frame_end.png", "/tmp/fakeproj/ProjectSettings/ProjectVersion.txt"]);
+      await go("assistant", 500);
+      await wait(4000);
+      await shot("full-attach");
+      out.attachChat = assistant.messages(c.id);
+    }
     await go("projects", 3000);
     await js(`document.querySelector('[data-test=reload-project]').click()`);
     await wait(1500);

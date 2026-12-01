@@ -6,7 +6,9 @@ import * as yt from "./youtube";
 import * as cal from "./calendar";
 import * as unity from "./unity";
 import * as rec from "./recorder";
-import type { Chat, ChatEvent, ChatMessage, ChatMode } from "../shared/types";
+import fs from "node:fs";
+import path from "node:path";
+import type { Chat, ChatAttachment, ChatEvent, ChatMessage, ChatMode } from "../shared/types";
 
 let emit: (e: ChatEvent) => void = () => undefined;
 export function init(cb: (e: ChatEvent) => void): void { emit = cb; }
@@ -104,18 +106,48 @@ export function deleteChat(id: string): void {
 export function messages(chatId: string): ChatMessage[] {
   return all<any>("SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY ts", [chatId]).map((m) => ({
     id: m.id, chatId: m.chat_id, role: m.role, text: m.text || "", tools: m.tools ? JSON.parse(m.tools) : [], error: m.error || "", ts: m.ts,
+    attachments: m.attachments ? JSON.parse(m.attachments) : [],
   }));
 }
 
-function addMessage(chatId: string, role: "user" | "assistant", text: string, tools: string[] = [], error = ""): void {
-  run("INSERT INTO chat_messages (id, chat_id, role, text, tools, error, ts) VALUES (?,?,?,?,?,?,?)",
-    ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), chatId, role, text, JSON.stringify(tools), error, Date.now()]);
+function addMessage(chatId: string, role: "user" | "assistant", text: string, tools: string[] = [], error = "", attachments: ChatAttachment[] = []): void {
+  run("INSERT INTO chat_messages (id, chat_id, role, text, tools, error, ts, attachments) VALUES (?,?,?,?,?,?,?,?)",
+    ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), chatId, role, text, JSON.stringify(tools), error, Date.now(), JSON.stringify(attachments)]);
   run("UPDATE chats SET updated_at = ? WHERE id = ?", [Date.now(), chatId]);
 }
 
 export function memoryKey(channelId: string | null): string { return channelId || "general"; }
 
-export function send(chatId: string, text: string, mode: ChatMode): { ok: boolean; error?: string } {
+function kindOf(name: string): ChatAttachment["kind"] {
+  const ext = path.extname(name).toLowerCase();
+  if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].includes(ext)) return "image";
+  if (ext === ".pdf") return "pdf";
+  if ([".mp4", ".mov", ".mkv", ".webm", ".avi"].includes(ext)) return "video";
+  if ([".txt", ".md", ".cs", ".js", ".ts", ".json", ".csv", ".log", ".yml", ".yaml", ".xml", ".html", ".css", ".py", ".shader", ".srt"].includes(ext)) return "text";
+  return "file";
+}
+
+/** Copies attached files into the chat's memory folder so Claude (working there) can read them. */
+function attach(cwd: string, chatId: string, files: string[]): ChatAttachment[] {
+  const dir = path.join(cwd, "attachments", chatId);
+  fs.mkdirSync(dir, { recursive: true });
+  const out: ChatAttachment[] = [];
+  for (const f of files.slice(0, 20)) {
+    try {
+      const st = fs.statSync(f);
+      if (!st.isFile()) continue;
+      const base = path.basename(f).replace(/[^\w.\-()\u0400-\u04FF ]+/g, "_");
+      const dest = path.join(dir, `${Date.now().toString(36)}-${base}`);
+      const kind = kindOf(base);
+      // videos and huge files are not copied (Claude can't watch video); it gets the path instead
+      if (kind !== "video" && st.size <= 100 * 1024 * 1024) fs.copyFileSync(f, dest);
+      out.push({ name: base, path: kind !== "video" && st.size <= 100 * 1024 * 1024 ? dest : f, kind, size: st.size });
+    } catch { /* unreadable file */ }
+  }
+  return out;
+}
+
+export function send(chatId: string, text: string, mode: ChatMode, files: string[] = []): { ok: boolean; error?: string } {
   const c = claude.getChat(chatId);
   if (!c) return { ok: false, error: "Чат не знайдено" };
   if (busy.has(chatId)) return { ok: false, error: "Claude ще відповідає" };
@@ -127,14 +159,25 @@ export function send(chatId: string, text: string, mode: ChatMode): { ok: boolea
     mode === "project" && project
       ? `- Користувач дозволив змінювати файли Unity-проєкту ${project.name} (${project.path}). Перед змінами коротко скажи план. Не чіпай Library/, Temp/, Logs/. Після змін нагадай, що Unity має перекомпілювати скрипти.`
       : "");
-  addMessage(chatId, "user", text);
-  if (!c.title || c.title === "Новий чат") run("UPDATE chats SET title = ? WHERE id = ?", [text.replace(/\s+/g, " ").slice(0, 60), chatId]);
+  const attachments = attach(cwd, chatId, files);
+  addMessage(chatId, "user", text, [], "", attachments);
+  if (!c.title || c.title === "Новий чат") run("UPDATE chats SET title = ? WHERE id = ?", [(text || attachments.map((a) => a.name).join(", ")).replace(/\s+/g, " ").slice(0, 60), chatId]);
+  let prompt = text || "Подивись на вкладення.";
+  if (attachments.length) {
+    const lines = attachments.map((a) => {
+      const rel = a.path.startsWith(cwd) ? path.relative(cwd, a.path).replace(/\\/g, "/") : a.path;
+      return a.kind === "video"
+        ? `- ${rel} (відео ${(a.size / 1e6).toFixed(0)} МБ: переглянути його ти не можеш — орієнтуйся на назву й опис користувача)`
+        : `- ${rel}${a.kind === "image" ? " (зображення)" : a.kind === "pdf" ? " (PDF)" : ""}`;
+    });
+    prompt += `\n\n[Вкладення від користувача — спершу прочитай їх інструментом Read]\n${lines.join("\n")}`;
+  }
 
   let answer = "";
   const tools: string[] = [];
   try {
     const h = claude.runClaude({
-      prompt: text, cwd, sessionId: c.session_id,
+      prompt, cwd, sessionId: c.session_id,
       addDirs: mode === "project" && project ? [project.path] : [],
       permission: "acceptEdits",
       allowedTools: ["WebSearch", "WebFetch"],

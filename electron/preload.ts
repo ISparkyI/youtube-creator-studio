@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { Api } from "../shared/types";
 
 const on = (channel: string) => (cb: (v: any) => void) => {
@@ -88,7 +88,10 @@ const api: Api & { onNavigate(cb: (page: string) => void): () => void; getUpdate
   updateChat: (id, p) => ipcRenderer.invoke("chats:update", id, p),
   deleteChat: (id) => ipcRenderer.invoke("chats:delete", id),
   getMessages: (id) => ipcRenderer.invoke("chats:messages", id),
-  sendChat: (id, t, m) => ipcRenderer.invoke("chats:send", id, t, m),
+  sendChat: (id, t, m, files) => ipcRenderer.invoke("chats:send", id, t, m, files),
+  pickFiles: () => ipcRenderer.invoke("files:pick"),
+  saveTempFile: (n, d) => ipcRenderer.invoke("files:temp", n, d),
+  pathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return ""; } },
   cancelChat: (id) => ipcRenderer.invoke("chats:cancel", id),
   onChatEvent: on("chat-event"),
   getMemory: (k) => ipcRenderer.invoke("memory:get", k),

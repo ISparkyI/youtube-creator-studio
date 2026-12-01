@@ -250,11 +250,14 @@ export interface Chat {
   busy: boolean;
 }
 
+export interface ChatAttachment { name: string; path: string; kind: "image" | "pdf" | "text" | "video" | "file"; size: number }
+
 export interface ChatMessage {
   id: string;
   chatId: string;
   role: "user" | "assistant";
   text: string;
+  attachments: ChatAttachment[];
   tools: string[];
   error: string;
   ts: number;
@@ -506,7 +509,13 @@ export interface Api {
   updateChat(id: string, patch: { title?: string; channelId?: string | null; projectId?: string | null }): Promise<void>;
   deleteChat(id: string): Promise<void>;
   getMessages(chatId: string): Promise<ChatMessage[]>;
-  sendChat(chatId: string, text: string, mode: ChatMode): Promise<{ ok: boolean; error?: string }>;
+  sendChat(chatId: string, text: string, mode: ChatMode, attachments?: string[]): Promise<{ ok: boolean; error?: string }>;
+  /** file picker for chat attachments: absolute paths */
+  pickFiles(): Promise<string[]>;
+  /** pasted/dropped data without a file on disk (screenshots): saved to a temp file, returns its path */
+  saveTempFile(name: string, dataUrl: string): Promise<string>;
+  /** absolute path of a File dropped from Explorer */
+  pathForFile(f: File): string;
   cancelChat(chatId: string): Promise<void>;
   onChatEvent(cb: (e: ChatEvent) => void): () => void;
   getMemory(key: string): Promise<string>;

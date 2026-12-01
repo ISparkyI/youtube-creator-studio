@@ -3,7 +3,7 @@ import { api } from "../api";
 import Icon from "../components/Icon";
 import Markdown from "../components/Markdown";
 import { LimitsCard } from "../components/Limits";
-import type { Channel, Chat, ChatMessage, ChatMode, ClaudeInfo, UnityProject } from "../../shared/types";
+import type { Channel, Chat, ChatAttachment, ChatMessage, ChatMode, ClaudeInfo, UnityProject } from "../../shared/types";
 
 interface Live { text: string; tools: string[]; error: string }
 
@@ -26,6 +26,28 @@ export default function Assistant() {
   const [mode, setMode] = useState<ChatMode>("chat");
   const [error, setError] = useState("");
   const [side, setSide] = useState<"memory" | "limits">("memory");
+  const [files, setFiles] = useState<string[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const addFiles = (paths: string[]) => setFiles((f) => [...f, ...paths.filter((p) => p && !f.includes(p))].slice(0, 20));
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const items = [...e.clipboardData.items].filter((i) => i.kind === "file");
+    if (!items.length) return;
+    e.preventDefault();
+    for (const it of items) {
+      const f = it.getAsFile();
+      if (!f) continue;
+      const path = api.pathForFile(f);
+      if (path) { addFiles([path]); continue; }
+      // a screenshot from the clipboard has no file on disk yet
+      const data = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); });
+      addFiles([await api.saveTempFile(f.name || `screenshot-${Date.now()}.png`, data)]);
+    }
+  };
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    addFiles([...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean));
+  };
   const scroller = useRef<HTMLDivElement>(null);
   const activeRef = useRef<string | null>(null);
   activeRef.current = active;
@@ -80,7 +102,8 @@ export default function Assistant() {
 
   const send = async (text?: string) => {
     const t = (text ?? input).trim();
-    if (!t) return;
+    const att = text ? [] : files;
+    if (!t && !att.length) return;
     setError("");
     let id = active;
     if (!id) {
@@ -90,9 +113,11 @@ export default function Assistant() {
       setActive(id);
     }
     setInput("");
-    setMessages((m) => [...m, { id: "tmp", chatId: id!, role: "user", text: t, tools: [], error: "", ts: Date.now() }]);
+    setFiles([]);
+    setMessages((m) => [...m, { id: "tmp", chatId: id!, role: "user", text: t, tools: [], error: "", ts: Date.now(),
+      attachments: att.map((p) => ({ name: p.split(/[\\/]/).pop() || p, path: p, kind: /\.(png|jpe?g|gif|webp|bmp)$/i.test(p) ? "image" : "file", size: 0 })) }]);
     setLive({ text: "", tools: [], error: "" });
-    const r = await api.sendChat(id!, t, mode);
+    const r = await api.sendChat(id!, t, mode, att);
     if (!r.ok) { setError(r.error || "Помилка"); setLive(null); }
     loadChats();
   };
@@ -121,7 +146,11 @@ export default function Assistant() {
         </div>
       </div>
 
-      <div className="card chat-main">
+      <div className={"card chat-main" + (dragOver ? " drag-over" : "")}
+           onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragOver(true); } }}
+           onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+           onDrop={onDrop}>
+        {dragOver && <div className="drop-hint"><Icon name="upload" size={28} /> Відпусти, щоб додати файли</div>}
         <div className="row chat-head">
           <select className="input small-select" value={chat?.channelId || ""} disabled={!chat || busy}
                   onChange={async (e) => { if (!chat) return; await api.updateChat(chat.id, { channelId: e.target.value || null }); loadChats(); }}
@@ -167,13 +196,20 @@ export default function Assistant() {
         </div>
 
         {error && <div className="error-box" style={{ margin: "0 16px 8px" }}>{error}</div>}
+        {files.length > 0 && (
+          <div className="attach-row">
+            {files.map((f) => <AttachChip key={f} path={f} onRemove={() => setFiles(files.filter((x) => x !== f))} />)}
+          </div>
+        )}
         <div className="chat-input">
-          <textarea className="input" rows={2} placeholder={mode === "project" ? "Що змінити або створити в проєкті?" : "Напиши повідомлення… (Enter — надіслати, Shift+Enter — новий рядок)"}
+          <button className="btn ghost icon-btn" title="Додати файли (картинки, скріни, PDF, текст, код). Можна перетягнути у вікно або вставити Ctrl+V"
+                  onClick={async () => addFiles(await api.pickFiles())} disabled={busy} data-test="attach"><Icon name="clip" size={17} /></button>
+          <textarea onPaste={onPaste} className="input" rows={2} placeholder={mode === "project" ? "Що змінити або створити в проєкті?" : "Напиши повідомлення… (Enter — надіслати, Shift+Enter — новий рядок)"}
                     value={input} onChange={(e) => setInput(e.target.value)} data-test="chat-input"
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } }} />
           {busy
             ? <button className="btn" onClick={() => chat && api.cancelChat(chat.id)}><Icon name="stop" size={14} /> Стоп</button>
-            : <button className="btn primary" onClick={() => send()} disabled={!input.trim()} data-test="chat-send"><Icon name="send" size={15} /></button>}
+            : <button className="btn primary" onClick={() => send()} disabled={!input.trim() && !files.length} data-test="chat-send"><Icon name="send" size={15} /></button>}
         </div>
       </div>
 
@@ -201,7 +237,16 @@ function Tools({ tools }: { tools: string[] }) {
 }
 
 function Message({ m }: { m: ChatMessage }) {
-  if (m.role === "user") return <div className="msg user"><div className="bubble">{m.text}</div></div>;
+  if (m.role === "user") {
+    return (
+      <div className="msg user">
+        <div className="col" style={{ alignItems: "flex-end", gap: 6, maxWidth: "78%" }}>
+          {m.attachments?.length > 0 && <div className="attach-row in-msg">{m.attachments.map((a) => <AttachChip key={a.path} path={a.path} name={a.name} />)}</div>}
+          {m.text && <div className="bubble">{m.text}</div>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="msg assistant">
       {m.tools.length > 0 && <Tools tools={m.tools} />}
@@ -258,6 +303,21 @@ function ClaudeMissing({ onFound }: { onFound: (i: ClaudeInfo) => void }) {
         <button className="btn" onClick={async () => onFound(await api.chooseClaude())}>Вказати файл claude…</button>
         <button className="btn ghost" onClick={() => api.openExternal("https://docs.claude.com/en/docs/claude-code/setup")}>Інструкція</button>
       </div>
+    </div>
+  );
+}
+
+const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+function AttachChip({ path, name, onRemove }: { path: string; name?: string; onRemove?: () => void }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const label = name || path.split(/[\\/]/).pop() || path;
+  useEffect(() => { if (IMG.test(path)) api.readImage(path).then(setSrc); }, [path]);
+  return (
+    <div className={"attach-chip" + (src ? " img" : "")} title={path} onClick={() => !onRemove && api.showInFolder(path)}>
+      {src ? <img src={src} alt="" /> : <Icon name={/\.(mp4|mov|mkv|webm)$/i.test(path) ? "video" : "text"} size={14} />}
+      {!src && <span className="ellipsis">{label.replace(/^[a-z0-9]+-/, "")}</span>}
+      {onRemove && <button className="x" onClick={(e) => { e.stopPropagation(); onRemove(); }}><Icon name="x" size={12} /></button>}
     </div>
   );
 }
